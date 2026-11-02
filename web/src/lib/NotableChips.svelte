@@ -105,8 +105,8 @@
 {/snippet}
 
 {#if chips.length}
-  <!-- As wide as its chips, up to 110 px, so the table gives the column room for them. -->
-  <div class="flex w-max max-w-[110px] gap-[3px] overflow-hidden">
+  <!-- As wide as its chips, so the table gives the column room for them. MAX keeps it narrow. -->
+  <div class="flex w-max gap-[3px]">
     {#each shown as c (c.kind)}{@render one(c, [c])}{/each}
     {#if rest.length}{@render one(more, rest)}{/if}
   </div>
