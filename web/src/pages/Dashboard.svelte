@@ -123,7 +123,9 @@
 
   // ---- Time range and data ----
   let range = $state<Range>(savedRange())
-  let raw = $state<DashboardData | null>(null)
+  // Up to 20,000 requests per server, replaced whole on each refresh, so it
+  // needs no deep reactivity.
+  let raw = $state.raw<DashboardData | null>(null)
   // Aliases become their model's ID, and hidden models are removed, here,
   // once, before any widget sees the data.
   const data = $derived(raw && privacy.dashboard(byModelId(raw)))
@@ -138,7 +140,11 @@
   })
   // This server's data, then every other server that answers over the same
   // span, merged into one (mergeDashboards). A server that fails is left out.
+  // Only the newest refresh's answer is used, so a slower, older one can't
+  // replace it.
+  let refreshSeq = 0
   async function refresh() {
+    const seq = ++refreshSeq
     try {
       const home = await fetchDashboard(range)
       const peers = servers.many ? servers.list.filter((s) => !s.self && reachable(s)) : []
@@ -150,10 +156,11 @@
           ),
         ),
       )
+      if (seq !== refreshSeq) return
       raw = mergeDashboards(home, appTitle.text, others.filter((o) => o !== null))
       error = ''
     } catch (e) {
-      error = String(e)
+      if (seq === refreshSeq) error = String(e)
     }
   }
   $effect(() => {

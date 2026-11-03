@@ -93,7 +93,12 @@ func RequestTags(path string, body []byte, streaming bool) []Tag {
 // come before tool calls, as they do in the conversation. resp is nil when the
 // answer couldn't be read. prompt and cached are the request's token counts, if known.
 func Tags(path string, body []byte, streaming bool, resp *Parsed, prompt, cached *int64) []Tag {
-	req := RequestTags(path, body, streaming)
+	return withAnswer(RequestTags(path, body, streaming), resp, prompt, cached)
+}
+
+// withAnswer is Tags for a request whose own tags, req, are known already.
+// It saves reading a large request body a second time.
+func withAnswer(req []Tag, resp *Parsed, prompt, cached *int64) []Tag {
 	var out []Tag
 	if resp != nil {
 		// Tool results come before tool calls, since they are in the prompt.

@@ -148,6 +148,18 @@ func TestLiveFeedListAndDetail(t *testing.T) {
 		t.Errorf("request not returned as JSON: %s", d.Request)
 	}
 
+	// The summary has the row's numbers and none of the bodies.
+	var brief map[string]any
+	getJSON(t, srv.URL+"/notus/api/requests/1?summary=1", &brief)
+	if brief["state"] != store.StateDone || brief["completion_tokens"] != 3.0 || brief["has_bodies"] != true {
+		t.Errorf("summary: %v", brief)
+	}
+	for _, k := range []string{"request", "response", "response_raw"} {
+		if _, ok := brief[k]; ok {
+			t.Errorf("summary has %q", k)
+		}
+	}
+
 	var list struct {
 		Requests []api.Summary `json:"requests"`
 		Models   []string      `json:"models"`

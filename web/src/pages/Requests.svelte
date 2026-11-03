@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
-  import { listRequests, getRequest, summaryFromStart, type ListFilter, type Summary } from '../lib/api'
+  import { listRequests, getRequestSummary, summaryFromStart, type ListFilter, type Summary } from '../lib/api'
   import { fixed, shortBuild, when } from '../lib/format'
   import ModelMark from '../lib/ModelMark.svelte'
   import { issueKinds, issueMutes } from '../lib/issues.svelte'
@@ -41,7 +41,8 @@
   // here with ?model=M (Models) and ?open=12 (Dashboard). Another server's
   // request opens as ?open=<server ID>:12.
   const params = new URLSearchParams(location.search)
-  let rows = $state<Summary[]>([])
+  // Rows are only ever replaced whole, so they need no deep reactivity.
+  let rows = $state.raw<Summary[]>([])
   // Each model ID seen, with the servers it was seen on.
   let models = $state<{ id: string; servers: string[] }[]>([])
   let q = $state(params.get('q') ?? '')
@@ -178,7 +179,30 @@
     }
     rows = (reset ? added : [...rows, ...added]).sort(byNewest)
     cursors = next
+    limit = Math.max(PAGE, rows.filter((r) => r.state !== 'in_flight').length)
     loading = false
+  }
+
+  // Live requests are added at the top, so a page left open for days kept
+  // every request it saw. Past as many finished rows as the loads brought,
+  // the oldest are dropped, and "Load older" fetches them again.
+  let limit = PAGE
+  function trim(list: Summary[]): Summary[] {
+    const done = list.filter((r) => r.state !== 'in_flight')
+    if (done.length <= limit) return list
+    const dropped = done.slice(limit).filter((r) => rk(r) !== open && rk(r) !== panelKey)
+    if (!dropped.length) return list
+    const gone = new Set(dropped.map(rk))
+    const kept = list.filter((r) => !gone.has(rk(r)))
+    const next = { ...cursors }
+    for (const s of new Set(dropped.map((r) => r.server ?? ''))) {
+      // The server's list now reaches back to its oldest finished row kept.
+      const last = kept.findLast((r) => (r.server ?? '') === s && r.state !== 'in_flight')
+      const first = dropped.find((r) => (r.server ?? '') === s)!
+      next[s] = last ? { before: last.id, more: true, oldest: last.started_at } : { before: first.id + 1, more: true, oldest: first.started_at }
+    }
+    cursors = next
+    return kept
   }
 
   // Reload when the filters change: at once, or after a moment when the
@@ -218,14 +242,14 @@
       const server = e.server ?? ''
       if (e.type === 'start') {
         const r = { ...summaryFromStart(e.start), server }
-        if (matches(r) && !rows.some((x) => rk(x) === rk(r))) rows = [r, ...rows]
+        if (matches(r) && !rows.some((x) => rk(x) === rk(r))) rows = trim([r, ...rows])
         const id = modelView(server).id(r.model)
         if (id && !models.some((m) => m.id === id && m.servers.includes(server))) addModels(server, [id])
       } else if (e.type === 'finish' || e.type === 'settled') {
         const key = rk({ server, id: e.id })
         if (!rows.some((x) => rk(x) === key)) return
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { request, response_raw, response, truncated, live: _, chunks, issue_details, ...done } = await getRequest(e.id, server)
+        const { request, response_raw, response, truncated, live: _, chunks, issue_details, ...done } = await getRequestSummary(e.id, server)
         rows = rows.map((x) => (rk(x) === key ? { ...done, server } : x)).filter((x) => rk(x) === open || matches(x))
       }
     })

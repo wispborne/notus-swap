@@ -22,3 +22,20 @@ func TestParseReadsVLLMReasoningField(t *testing.T) {
 		t.Fatalf("chunk reasoning %q", r)
 	}
 }
+
+func TestToolCallSnapshotKeepsItsArguments(t *testing.T) {
+	var ps parser
+	add := func(data string) {
+		x, _, _, _ := chunk([]byte(data))
+		ps.add(x)
+	}
+	add(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"write","arguments":"{\"pa"}}]}}]}`)
+	before := ps.result()
+	add(`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"th\":1}"}}]}}]}`)
+	if got := before.ToolCalls[0].Arguments; got != `{"pa` {
+		t.Errorf("earlier snapshot changed to %q", got)
+	}
+	if got := ps.result().ToolCalls[0]; got.Name != "write" || got.ID != "a" || got.Arguments != `{"path":1}` {
+		t.Errorf("tool call %+v", got)
+	}
+}

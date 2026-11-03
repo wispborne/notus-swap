@@ -119,6 +119,8 @@ Returns the same fields as the list, plus:
 - `issue_details`: each problem found, with the numbers behind it.
 - `live`: `true` while the request is still running. `response` then holds the output so far.
 
+With `?summary=1`, it returns only the fields the list has, without the bodies.
+
 ### Watch requests live
 
 ```bash
@@ -133,7 +135,7 @@ A server-sent event stream that never ends on its own. Each event is one `data:`
 | `start` | A request arrived. `start` holds its model, path, prompt preview and tags. |
 | `delta` | New output: `content`, `reasoning`, and `tools` (names of tool calls that began). |
 | `progress` | Prompt processing progress while waiting for the first token: `processed` (tokens done, cached ones included), `cache`, `per_second`, and `total` (the prompt's full size). Each is left out when the server doesn't give it. llama-server gives all but `total`. Strata gives `total`, and `processed` only when its counter is this request's. |
-| `finish` | A request ended. Fetch `/notus/api/requests/{id}` for its final numbers. |
+| `finish` | A request ended. Fetch `/notus/api/requests/{id}?summary=1` for its final numbers. |
 | `settled` | A finished request's energy and wait times were worked out again. Fetch it again for the new numbers. |
 
 A comment line (`: ping`) is sent every 20 seconds to keep the connection open. If the stream ends, connect again; the new `hello` holds everything still in flight.

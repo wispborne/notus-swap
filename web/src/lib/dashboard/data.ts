@@ -126,7 +126,11 @@ export function prefetchDashboard() {
 }
 
 function takeEarly<K extends 'data' | 'layout'>(key: K) {
-  if (!early || Date.now() - early.at > FRESH_MS) return undefined
+  if (!early) return undefined
+  if (Date.now() - early.at > FRESH_MS) {
+    early = null // drop the stale answer rather than keep it for the tab's life
+    return undefined
+  }
   const p = early[key]
   early[key] = undefined
   return p

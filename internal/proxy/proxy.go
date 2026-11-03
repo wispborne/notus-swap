@@ -7,6 +7,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 
+	"github.com/wispborne/notus-swap/internal/bufpool"
 	"github.com/wispborne/notus-swap/internal/capture"
 )
 
@@ -20,6 +21,7 @@ func New(upstream *url.URL, log *slog.Logger) *httputil.ReverseProxy {
 			pr.SetXForwarded()
 		},
 		FlushInterval: -1,
+		BufferPool:    bufpool.Proxy,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if capture.Cancelled(r) {
 				// A 4xx, so clients don't send it again on their own.

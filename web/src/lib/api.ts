@@ -254,6 +254,14 @@ export function getRequest(id: number, server = '') {
   return getJSON<Detail>(api(server, `/notus/api/requests/${id}`))
 }
 
+/**
+ * One request's row, without its bodies. A server older than this option
+ * sends the whole detail, so the caller still drops the detail's fields.
+ */
+export function getRequestSummary(id: number, server = '') {
+  return getJSON<Detail>(api(server, `/notus/api/requests/${id}?summary=1`))
+}
+
 async function post(url: string) {
   const res = await fetch(url, { method: 'POST' })
   if (!res.ok) throw new Error((await res.text()).trim() || `${res.status}`)

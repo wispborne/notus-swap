@@ -51,7 +51,7 @@ func Handler(st *store.Store, hub *Hub, next http.Handler, log *slog.Logger) htt
 		}
 		start := time.Now()
 
-		reqBody, err := io.ReadAll(r.Body)
+		reqBody, err := readBody(r)
 		r.Body.Close()
 		if err != nil {
 			http.Error(w, "could not read request body", http.StatusBadRequest)
@@ -108,7 +108,7 @@ func Handler(st *store.Store, hub *Hub, next http.Handler, log *slog.Logger) htt
 		// part way. Record the request anyway, then let the panic continue.
 		defer func() {
 			rec := recover()
-			finish(st, hub, log, id, start, r, reqBody, model, streaming, cw, upstreamErr, rec != nil)
+			finish(st, hub, log, id, start, r, reqBody, tags, model, cw, upstreamErr, rec != nil)
 			hub.finish(id)
 			if hub.Settle != nil {
 				hub.settled(hub.Settle())
@@ -121,7 +121,8 @@ func Handler(st *store.Store, hub *Hub, next http.Handler, log *slog.Logger) htt
 	})
 }
 
-func finish(st *store.Store, hub *Hub, log *slog.Logger, id int64, start time.Time, r *http.Request, reqBody []byte, model string, streaming bool, cw *writer, upstreamErr string, aborted bool) {
+// reqTags are the request's own tags, from RequestTags.
+func finish(st *store.Store, hub *Hub, log *slog.Logger, id int64, start time.Time, r *http.Request, reqBody []byte, reqTags []Tag, model string, cw *writer, upstreamErr string, aborted bool) {
 	end := time.Now()
 	f := store.Finish{
 		FirstByteAt:   cw.firstByte,
@@ -178,9 +179,9 @@ func finish(st *store.Store, hub *Hub, log *slog.Logger, id int64, start time.Ti
 		}
 		f.Issues = Check(CheckInput{Path: r.URL.Path, State: f.State, StatusCode: cw.status,
 			Request: reqBody, Response: p, Props: props})
-		f.Tags = MarshalTags(Tags(r.URL.Path, reqBody, streaming, &p, f.PromptTokens, f.CachedTokens))
+		f.Tags = MarshalTags(withAnswer(reqTags, &p, f.PromptTokens, f.CachedTokens))
 	} else {
-		f.Tags = MarshalTags(Tags(r.URL.Path, reqBody, streaming, nil, nil, nil))
+		f.Tags = MarshalTags(withAnswer(reqTags, nil, nil, nil))
 	}
 	// A request that waited for its model to load has the load in its prompt time.
 	loaded := model != "" && st.LoadedSince(context.WithoutCancel(r.Context()), model, start)
@@ -285,6 +286,21 @@ func upstreamModel(path string) string {
 	}
 	model, _, _ := strings.Cut(rest, "/")
 	return model
+}
+
+// readBody reads a request's whole body. When the client gave its size, the
+// body is read into one buffer of that size. io.ReadAll grows its buffer as
+// it reads, which for a prompt of a few MB makes several times its size in
+// copies along the way.
+func readBody(r *http.Request) ([]byte, error) {
+	if n := r.ContentLength; n > 0 && n <= 4*MaxBody {
+		b := make([]byte, n)
+		if _, err := io.ReadFull(r.Body, b); err != nil {
+			return nil, err
+		}
+		return b, nil
+	}
+	return io.ReadAll(r.Body)
 }
 
 func cut(b []byte) ([]byte, bool) {

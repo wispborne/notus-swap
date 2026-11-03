@@ -23,18 +23,23 @@ func New(size int) *Buffer {
 
 // Write never blocks: a subscriber that falls behind misses writes.
 func (b *Buffer) Write(p []byte) (int, error) {
-	c := bytes.Clone(p)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.data = append(b.data, c...)
+	b.data = append(b.data, p...)
 	if over := len(b.data) - b.size; over > 0 {
 		// Cut at a line break, so the history starts with a whole line.
 		cut := over
 		if i := bytes.IndexByte(b.data[over:], '\n'); i >= 0 {
 			cut = over + i + 1
 		}
-		b.data = append([]byte(nil), b.data[cut:]...)
+		// Move the rest to the front, so a full buffer doesn't make a new
+		// one for every line.
+		b.data = b.data[:copy(b.data, b.data[cut:])]
 	}
+	if len(b.subs) == 0 {
+		return len(p), nil
+	}
+	c := bytes.Clone(p)
 	for ch := range b.subs {
 		select {
 		case ch <- c:

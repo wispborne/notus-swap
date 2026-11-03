@@ -287,14 +287,20 @@ type IssueOut struct {
 	Muted bool `json:"muted"`
 }
 
-// get: GET /notus/api/requests/{id}
+// get: GET /notus/api/requests/{id}. With ?summary=1 it answers only the
+// row the Requests list shows, without the bodies, which can be many MB.
 func (a *API) get(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		http.Error(w, "Invalid request ID", http.StatusBadRequest)
 		return
 	}
-	rec, err := a.Store.Get(r.Context(), id)
+	brief := r.URL.Query().Get("summary") == "1"
+	get := a.Store.Get
+	if brief {
+		get = a.Store.GetSummary
+	}
+	rec, err := get(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
 		http.Error(w, "Request not found", http.StatusNotFound)
 		return
@@ -321,6 +327,10 @@ func (a *API) get(w http.ResponseWriter, r *http.Request) {
 		if !muted {
 			d.Issues = append(d.Issues, is.Kind)
 		}
+	}
+	if brief {
+		writeJSON(w, d.Summary)
+		return
 	}
 	if f, ok := a.Hub.Get(id); ok && rec.State == store.StateInFlight {
 		d.Live, d.Response, d.Chunks = true, f.Output, f.Chunks

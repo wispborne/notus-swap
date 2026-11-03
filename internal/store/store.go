@@ -490,6 +490,22 @@ func (s *Store) Get(ctx context.Context, id int64) (*Record, error) {
 	return &r, nil
 }
 
+// GetSummary is Get without the bodies, which can be many MB.
+func (s *Store) GetSummary(ctx context.Context, id int64) (*Record, error) {
+	var r Record
+	err := scanMeta(s.db.QueryRowContext(ctx,
+		`SELECT `+metaCols+`, EXISTS (SELECT 1 FROM bodies b WHERE b.request_id = r.id)
+		 FROM requests r WHERE r.id = ?`, id),
+		&r, &r.HasBodies)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
 // ListOptions filters List. Zero values mean "no filter".
 type ListOptions struct {
 	BeforeID int64 // only requests older than this one, for paging

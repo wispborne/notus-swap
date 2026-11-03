@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"path"
 	"strings"
+
+	"github.com/wispborne/notus-swap/internal/bufpool"
 )
 
 // forwarded lists the paths passed on to other servers: notus-swap's own API
@@ -51,6 +53,7 @@ func (s *Set) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Transport: s.transport,
 		// Streamed answers, such as the live feed and logs, pass on at once.
 		FlushInterval: -1,
+		BufferPool:    bufpool.Proxy,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			if browser.Err() != nil {
 				return // the browser left

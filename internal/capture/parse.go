@@ -257,7 +257,20 @@ func (x body) respDelta() (content, reasoning, arguments string) {
 type parser struct {
 	p                  Parsed
 	content, reasoning strings.Builder
-	toolIndex          map[string]int // Responses API item ID to its place in ToolCalls
+	// args holds each tool call's arguments, by its place in p.ToolCalls.
+	// Streamed arguments arrive a few characters at a time, and adding each
+	// piece to a string copied the whole string again.
+	args      []*strings.Builder
+	toolIndex map[string]int // Responses API item ID to its place in ToolCalls
+}
+
+// tool returns the tool call at i, adding empty ones up to it.
+func (ps *parser) tool(i int) *ToolCall {
+	for len(ps.p.ToolCalls) <= i {
+		ps.p.ToolCalls = append(ps.p.ToolCalls, ToolCall{})
+		ps.args = append(ps.args, &strings.Builder{})
+	}
+	return &ps.p.ToolCalls[i]
 }
 
 func (ps *parser) add(x body) {
@@ -277,15 +290,12 @@ func (ps *parser) add(x body) {
 				if tc.Index != nil {
 					idx = *tc.Index
 				}
-				for len(ps.p.ToolCalls) <= idx {
-					ps.p.ToolCalls = append(ps.p.ToolCalls, ToolCall{})
-				}
-				t := &ps.p.ToolCalls[idx]
+				t := ps.tool(idx)
 				if tc.ID != "" {
 					t.ID = tc.ID
 				}
 				t.Name += tc.Function.Name
-				t.Arguments += tc.Function.Arguments
+				ps.args[idx].WriteString(tc.Function.Arguments)
 			}
 		}
 		ps.content.WriteString(c.Text)
@@ -328,7 +338,7 @@ func (ps *parser) addResponses(x body) {
 	ps.reasoning.WriteString(reasoning)
 	if arguments != "" {
 		if i, ok := ps.toolIndex[x.ItemID]; ok {
-			ps.p.ToolCalls[i].Arguments += arguments
+			ps.args[i].WriteString(arguments)
 		}
 	}
 	if x.Type == "response.output_item.added" && x.Item != nil && x.Item.Type == "function_call" {
@@ -336,7 +346,7 @@ func (ps *parser) addResponses(x body) {
 			ps.toolIndex = map[string]int{}
 		}
 		ps.toolIndex[x.Item.ID] = len(ps.p.ToolCalls)
-		ps.p.ToolCalls = append(ps.p.ToolCalls, ToolCall{ID: x.Item.CallID, Name: x.Item.Name, Arguments: x.Item.Arguments})
+		ps.addTool(x.Item)
 	}
 	if r := x.Response; r != nil {
 		ps.whole(r)
@@ -357,7 +367,7 @@ func (ps *parser) whole(r *respObject) {
 	}
 	ps.content.Reset()
 	ps.reasoning.Reset()
-	ps.p.ToolCalls, ps.toolIndex = nil, nil
+	ps.p.ToolCalls, ps.args, ps.toolIndex = nil, nil, nil
 	for _, it := range r.Output {
 		switch it.Type {
 		case "message":
@@ -376,7 +386,7 @@ func (ps *parser) whole(r *respObject) {
 				}
 			}
 		case "function_call":
-			ps.p.ToolCalls = append(ps.p.ToolCalls, ToolCall{ID: it.CallID, Name: it.Name, Arguments: it.Arguments})
+			ps.addTool(&it)
 		}
 	}
 	// Give the finish reason Chat Completions would, so the issue checks
@@ -395,11 +405,22 @@ func (ps *parser) whole(r *respObject) {
 	}
 }
 
+// addTool adds a Responses API function call item at the end of the tool calls.
+func (ps *parser) addTool(it *respItem) {
+	i := len(ps.p.ToolCalls)
+	*ps.tool(i) = ToolCall{ID: it.CallID, Name: it.Name}
+	ps.args[i].WriteString(it.Arguments)
+}
+
+// result returns what has been read so far. Its tool calls are a copy, so
+// the parser can go on adding to them while the result is read elsewhere.
 func (ps *parser) result() Parsed {
 	p := ps.p
 	p.Content, p.Reasoning = ps.content.String(), ps.reasoning.String()
-	if p.ToolCalls == nil {
-		p.ToolCalls = []ToolCall{}
+	p.ToolCalls = make([]ToolCall, len(ps.p.ToolCalls))
+	for i, t := range ps.p.ToolCalls {
+		t.Arguments = ps.args[i].String()
+		p.ToolCalls[i] = t
 	}
 	return p
 }
@@ -410,8 +431,8 @@ func (ps *parser) result() Parsed {
 func Parse(b []byte, contentType string) Parsed {
 	var ps parser
 	if strings.HasPrefix(contentType, "text/event-stream") {
-		for _, line := range bytes.Split(b, []byte("\n")) {
-			if data, ok := sseData(line); ok {
+		for line := range bytes.Lines(b) {
+			if data, ok := sseData(bytes.TrimRight(line, "\n")); ok {
 				var x body
 				if json.Unmarshal(data, &x) == nil {
 					ps.add(x)

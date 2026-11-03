@@ -72,7 +72,12 @@ class StatusPoller {
 
   start() {
     if (this.timer) return
+    // A server that has gone quiet doesn't refuse the call, so without this
+    // a new poll would start every 2 s while the others still wait.
+    let waiting = false
     const poll = async () => {
+      if (waiting) return
+      waiting = true
       try {
         const res = await fetch('/notus/api/status')
         if (!res.ok) throw new Error(String(res.status))
@@ -87,6 +92,8 @@ class StatusPoller {
         this.reachable = true
       } catch {
         this.reachable = false
+      } finally {
+        waiting = false
       }
     }
     poll()

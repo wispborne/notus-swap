@@ -147,8 +147,15 @@ export class RemoteStatus {
   constructor(private server: string) {}
 
   start() {
-    this.refresh()
-    this.timer = setInterval(() => this.refresh(), 2000)
+    // Skip a poll while the last one still waits, so calls don't pile up.
+    let waiting = false
+    const poll = () => {
+      if (waiting) return
+      waiting = true
+      this.refresh().finally(() => (waiting = false))
+    }
+    poll()
+    this.timer = setInterval(poll, 2000)
   }
 
   /** Reads the status now, such as after a change saved on the server. */
