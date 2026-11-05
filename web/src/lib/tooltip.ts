@@ -79,7 +79,12 @@ export function installTooltip(): () => void {
     if (e.pointerType === 'touch') return release()
     x = e.clientX
     y = e.clientY
-    const target = e.target as Element
+    hover(e.target as Element)
+  }
+
+  // The mouse is over `target`: keep the tooltip, or switch to the titled
+  // element under it.
+  function hover(target: Element) {
     const found = target.closest?.('[title]') ?? null
     // The owner has no title while it is shown, so `closest` skips it. Keep
     // it unless the mouse is over a titled element inside it.
@@ -101,18 +106,28 @@ export function installTooltip(): () => void {
     show()
   }
 
+  // Scrolling can move another element under a still mouse. Only a scroll of
+  // something that holds the owner can do that. Other scrolls, such as a
+  // panel following a streaming answer, leave the tooltip alone.
+  function scroll(e: Event) {
+    if (!owner) return
+    const t = e.target
+    if (t !== document && !(t instanceof Node && t.contains(owner))) return
+    const under = document.elementFromPoint(x, y)
+    if (under) hover(under)
+    else release()
+  }
+
   addEventListener('pointermove', move, { passive: true })
   addEventListener('pointerout', out, { passive: true })
   addEventListener('pointerdown', down, { passive: true })
-  // Scrolling moves the page under a still mouse; the next move finds the
-  // new element.
-  addEventListener('scroll', release, { capture: true, passive: true })
+  addEventListener('scroll', scroll, { capture: true, passive: true })
   return () => {
     release()
     removeEventListener('pointermove', move)
     removeEventListener('pointerout', out)
     removeEventListener('pointerdown', down)
-    removeEventListener('scroll', release, { capture: true })
+    removeEventListener('scroll', scroll, { capture: true })
     box.remove()
   }
 }

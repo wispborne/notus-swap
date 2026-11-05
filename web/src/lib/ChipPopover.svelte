@@ -17,7 +17,7 @@
   }
 </script>
 
-<svelte:window onclick={outside} onscrollcapture={() => popover.close()} onkeydown={(e) => e.key === 'Escape' && popover.close()} />
+<svelte:window onclick={outside} onscrollcapture={(e) => popover.scrolled(e.target)} onkeydown={(e) => e.key === 'Escape' && popover.close()} />
 
 {#if popover.chips.length}
   <div

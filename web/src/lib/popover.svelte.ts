@@ -36,6 +36,13 @@ class Popover {
     this.pinned = true
   }
 
+  // A scroll closes it only when it moves the chip. Other scrolls, such as a
+  // panel following a streaming answer, leave it open.
+  scrolled(target: EventTarget | null) {
+    if (!this.owner) return
+    if (target === document || (target instanceof Node && target.contains(this.owner))) this.close()
+  }
+
   close() {
     this.chips = []
     this.pinned = false
