@@ -1014,11 +1014,12 @@
 {/snippet}
 
 <!-- A token count, short unless the column's setting shows it in full. The "k" shows even
-     with units off, since the number is wrong without it. -->
+     with units off, since the number is wrong without it. It is as bright as the number,
+     so "12k" doesn't look smaller than "1230". -->
 {#snippet tokenCount(v: number | null | undefined, full: boolean)}
   {#if full || v == null || !isFinite(v) || v === 0}{@render withUnit(v, 0, 't')}
   {:else}
-    {@const t = shortTokens(v)}{t.n}<span class="ml-0.5 text-dim">{t.unit}{units ? 't' : ''}</span>
+    {@const t = shortTokens(v)}{t.n}<span class="ml-0.5">{t.unit}{#if units}<span class="text-dim">t</span>{/if}</span>
   {/if}
 {/snippet}
 
