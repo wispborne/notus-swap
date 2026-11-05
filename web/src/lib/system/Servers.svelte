@@ -7,7 +7,7 @@
   import ServerIcon from '../ServerIcon.svelte'
   import ServerMark from '../ServerMark.svelte'
   import { serverIconNames, serverIcons } from '../serverIcons'
-  import { serverIcon, serverName, servers, serverTone, stateWords, type Server } from '../servers.svelte'
+  import { serverColors, serverIcon, serverName, servers, serverTone, stateWords, type Server } from '../servers.svelte'
   import { status } from '../status.svelte'
 
   interface Probe {
@@ -100,11 +100,11 @@
   // click anywhere else.
   let armed = $state<string | null>(null)
   // ---- Icons ----
-  // Clicking a server's icon lists the others to pick from.
+  // Clicking a server's icon lists the icons and colours to pick from. It
+  // stays open after a pick, so both can be changed; the mark closes it.
   let picking = $state<string | null>(null)
-  async function setIcon(s: Server, icon: string) {
-    if (await send(`/notus/api/peers/${s.id}`, 'PATCH', { icon })) picking = null
-  }
+  const setIcon = (s: Server, icon: string) => send(`/notus/api/peers/${s.id}`, 'PATCH', { icon })
+  const setColor = (s: Server, color: string) => send(`/notus/api/peers/${s.id}`, 'PATCH', { color })
 
   let disarm: ReturnType<typeof setTimeout> | undefined
   function remove(id: string) {
@@ -209,14 +209,15 @@
             </svg>
           </span>
         {/if}
-        <!-- The server's mark, coloured by its state, also opens the icon
-             picker. The arrow says it is a button. -->
+        <!-- The server's mark, in its colour while up and its state's colour
+             otherwise, also opens the icon and colour picker. The arrow says
+             it is a button. -->
         <button
           class="-my-[3px] flex h-[22px] flex-none items-center gap-[3px] rounded-md border px-[4px] {picking === s.id
             ? 'border-primary text-text'
             : 'border-line bg-panel text-muted hover:border-dim hover:text-text'}"
-          title="{s.self ? 'This server' : stateWords(s)}. Click to change its icon."
-          aria-label="Change {serverName(s)}'s icon"
+          title="{s.self ? 'This server' : stateWords(s)}. Click to change its icon and colour."
+          aria-label="Change {serverName(s)}'s icon and colour"
           aria-expanded={picking === s.id}
           onclick={() => (picking = picking === s.id ? null : s.id)}
           ><ServerMark server={s} tone={serverTone(s)} />
@@ -255,16 +256,44 @@
             {/if}
             {#if !s.self && s.error && s.state !== 'offline'}<div class="mt-0.5 text-err">{s.error}</div>{/if}
             {#if picking === s.id}
-              <div class="mt-1.5 flex flex-wrap items-center gap-1">
+              <div class="mt-1.5 flex flex-wrap items-center gap-1" role="group" aria-label="Icon">
                 {#each serverIconNames as name (name)}
                   <button
-                    class="flex size-[24px] items-center justify-center rounded-md border {serverIcon(s) === name ? 'border-primary text-text' : 'border-line text-muted hover:border-dim hover:text-text'}"
+                    class="flex size-[24px] items-center justify-center rounded-md border {serverIcon(s) === name ? 'border-primary' : 'border-line hover:border-dim'}"
                     title={serverIcons[name].label}
                     aria-label={serverIcons[name].label}
-                    onclick={() => setIcon(s, name)}><ServerIcon icon={name} /></button
+                    aria-pressed={serverIcon(s) === name}
+                    onclick={() => setIcon(s, name)}><ServerIcon server={s} icon={name} /></button
                   >
                 {/each}
                 {#if s.icon}<button class="ml-1 text-dim hover:text-text" onclick={() => setIcon(s, '')}>Default</button>{/if}
+              </div>
+              <div class="mt-1 flex flex-wrap items-center gap-1" role="group" aria-label="Colour">
+                {#each serverColors as c (c)}
+                  <button
+                    class="flex size-[24px] items-center justify-center rounded-md border {s.color === c ? 'border-primary' : 'border-line hover:border-dim'}"
+                    title={c}
+                    aria-label="Colour {c}"
+                    aria-pressed={s.color === c}
+                    onclick={() => setColor(s, c)}><ServerIcon server={s} color={c} /></button
+                  >
+                {/each}
+                <label
+                  class="relative flex size-[24px] cursor-pointer items-center justify-center rounded-md border {s.color && !serverColors.includes(s.color)
+                    ? 'border-primary'
+                    : 'border-line hover:border-dim'}"
+                  title="Another colour"
+                  ><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"
+                    ><path d="M0 0h6v6H0z" fill="#ff7a9a" /><path d="M6 0h6v6H6z" fill="#f0b85a" /><path d="M0 6h6v6H0z" fill="#5b8cff" /><path d="M6 6h6v6H6z" fill="#40d7a3" /></svg
+                  ><input
+                    type="color"
+                    class="absolute inset-0 cursor-pointer opacity-0"
+                    aria-label="Another colour"
+                    value={s.color ?? '#40d7a3'}
+                    onchange={(e) => setColor(s, e.currentTarget.value)}
+                  /></label
+                >
+                {#if s.color}<button class="ml-1 text-dim hover:text-text" onclick={() => setColor(s, '')}>Default</button>{/if}
               </div>
             {/if}
             {#if !s.self && clockWarning(s)}<div class="mt-0.5 text-warn">{clockWarning(s)}</div>{/if}

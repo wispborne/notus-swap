@@ -282,6 +282,39 @@ func TestSetIcon(t *testing.T) {
 	}
 }
 
+func TestSetColor(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	a := newFakePeer(t, "aaaaaaaaaaaa")
+	if _, err := s.Add(ctx, a.URL, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetIcon(ctx, "aaaaaaaaaaaa", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetColor(ctx, "aaaaaaaaaaaa", "#5B8CFF"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"blue", "#5b8cf", "#5b8cffaa", "5b8cff"} {
+		if err := s.SetColor(ctx, "aaaaaaaaaaaa", bad); err == nil {
+			t.Errorf("the colour %q was saved", bad)
+		}
+	}
+	if err := s.SetColor(ctx, "bbbbbbbbbbbb", "#5b8cff"); err == nil {
+		t.Error("a colour was saved for a server not in the list")
+	}
+	l := s.List()
+	if l[1].Color != "#5b8cff" || l[1].Icon != "laptop" || l[0].Color != "" {
+		t.Errorf("after setting a colour: %+v", l)
+	}
+	if err := s.SetColor(ctx, "aaaaaaaaaaaa", ""); err != nil {
+		t.Fatal(err)
+	}
+	if l := s.List(); l[1].Color != "" {
+		t.Errorf("the colour didn't go back to the default: %+v", l[1])
+	}
+}
+
 func TestProxy(t *testing.T) {
 	s, _ := open(t)
 	peer := newFakePeer(t, "aaaaaaaaaaaa")

@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -47,6 +48,9 @@ type Entry struct {
 	URL  string `json:"url,omitempty"`
 	// Icon is one of Icons, or "" for the one its place in the list gives.
 	Icon string `json:"icon,omitempty"`
+	// Color is the icon's colour as #rrggbb, or "" for the one its place in
+	// the list gives.
+	Color string `json:"color,omitempty"`
 }
 
 // Icons are the icons a server can show. The list must match `serverIcons`
@@ -427,6 +431,23 @@ func (s *Set) SetIcon(ctx context.Context, id, icon string) error {
 	if icon != "" && !slices.Contains(Icons, icon) {
 		return problem(http.StatusBadRequest, "", "There is no icon named %q.", icon)
 	}
+	return s.setLook(ctx, id, func(e *Entry) { e.Icon = icon })
+}
+
+var hexColor = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+
+// SetColor sets the colour of a server's icon, this server's too, as
+// #rrggbb. "" goes back to the colour its place in the list gives.
+func (s *Set) SetColor(ctx context.Context, id, color string) error {
+	color = strings.ToLower(color)
+	if color != "" && !hexColor.MatchString(color) {
+		return problem(http.StatusBadRequest, "", "A colour must look like #40d7a3, not %q.", color)
+	}
+	return s.setLook(ctx, id, func(e *Entry) { e.Color = color })
+}
+
+// setLook changes how a server is shown, and saves the list.
+func (s *Set) setLook(ctx context.Context, id string, change func(*Entry)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.list, func(e Entry) bool { return e.ID == id })
@@ -434,7 +455,7 @@ func (s *Set) SetIcon(ctx context.Context, id, icon string) error {
 		return problem(http.StatusNotFound, "", "No server with that ID is in the list.")
 	}
 	old := s.list[i]
-	s.list[i].Icon = icon
+	change(&s.list[i])
 	if err := s.save(ctx); err != nil {
 		s.list[i] = old
 		return err

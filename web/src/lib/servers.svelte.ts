@@ -18,6 +18,8 @@ export interface Server {
   url?: string
   /** One of serverIcons, or none for the one its place in the list gives. */
   icon?: string
+  /** The icon's colour as #rrggbb, or none for the one its place in the list gives. */
+  color?: string
   self: boolean
   state: 'checking' | 'online' | 'offline' | 'wrong_server' | 'not_notus' | 'needs_update'
   since?: number
@@ -74,6 +76,34 @@ export function serverIcon(s: Server | undefined): ServerIconName {
   if (s?.icon && s.icon in serverIcons) return s.icon as ServerIconName
   const i = s ? servers.list.findIndex((x) => x.id === s.id) : 0
   return serverIconNames[Math.max(0, i) % serverIconNames.length]
+}
+
+/**
+ * The colours a server's icon can take, from the model palette. Colours
+ * close to the warning, error and grey state colours are left out, so an up
+ * server never looks like one with a problem.
+ */
+export const serverColors = [
+  palette[0], // green
+  palette[3], // blue
+  palette[1], // violet
+  palette[5], // cyan
+  palette[6], // magenta
+  palette[7], // lime
+  palette[11], // light blue
+  palette[12], // deep violet
+  palette[13], // light pink
+]
+
+/**
+ * A server's colour: the one chosen for it, or else the one its place in the
+ * list gives, so servers shown together differ until the user picks. The
+ * first server takes the theme's primary colour.
+ */
+export function serverColor(s: Server | undefined): string {
+  if (s?.color && /^#[0-9a-f]{6}$/i.test(s.color)) return s.color
+  const i = s ? Math.max(0, servers.list.findIndex((x) => x.id === s.id)) : 0
+  return i === 0 ? 'var(--color-primary)' : serverColors[i % serverColors.length]
 }
 
 /** The colour of a server's mark (ServerMark) for its own state. */
