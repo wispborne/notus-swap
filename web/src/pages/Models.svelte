@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
   import ChipPopover from '../lib/ChipPopover.svelte'
+  import CopyButton from '../lib/CopyButton.svelte'
   import { fixed, joules, lastUsed, loadTime, shortBuild } from '../lib/format'
   import ModelMark from '../lib/ModelMark.svelte'
   import { capChips, contextChip, type ModelProps } from '../lib/models/caps'
@@ -373,6 +374,11 @@
   {fixed(v, digits)}{#if units && v != null && isFinite(v)}<span class="ml-0.5 text-dim">{unit}</span>{/if}
 {/snippet}
 
+<!-- Copies the model's ID, the name clients send. Shown while the row is hovered. -->
+{#snippet copyId(model: string)}
+  <CopyButton class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" title="Copy model ID ({model})" text={() => model} />
+{/snippet}
+
 <!-- Load, unload or restart, each needing a second click to confirm. -->
 {#snippet actButton(sec: Section, model: string, action: 'load' | 'unload' | 'restart', disabled: boolean, title?: string)}
   {@const key = `${mk(sec.server, model)} ${action}`}
@@ -580,6 +586,7 @@
                 <b class="truncate font-semibold" title={sec.mv.title(m.model)}>{sec.mv.label(m.model)}</b>
                 {#if m.unlisted}<span class="rounded bg-line px-1 text-[10px] text-muted uppercase">unlisted</span>{/if}
                 {#if m.name && m.name !== m.model}<span class="truncate text-[11px] text-dim">{modelShow.show === 'name' ? m.model : m.name}</span>{/if}
+                {@render copyId(m.model)}
               </div>
             </td>
             {#each shownCols as c (c.key)}{@render cell(c.key, sec, m, s)}{/each}
@@ -621,6 +628,7 @@
                   <span class="w-2.5 shrink-0 text-center text-dim">{open === key ? '▾' : '▸'}</span>
                   <ModelMark model={s.model} color={sec.mv.color(s.model)} shape={sec.mv.shape(s.model)} />
                   <span class="truncate" title={sec.mv.title(s.model)}>{sec.mv.label(s.model)}</span>
+                  {@render copyId(s.model)}
                 </div>
               </td>
               {#each shownCols as c (c.key)}{@render cell(c.key, sec, undefined, s)}{/each}
