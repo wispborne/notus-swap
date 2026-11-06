@@ -10,7 +10,7 @@ The examples use `http://llm.example.com`. Use your own server's address.
 - **The shapes can change.** These endpoints were made for the web UI. A release can add, rename or remove fields without warning. Fields are added far more often than removed.
 - **Hidden models are not hidden here.** Hiding a model on the Settings page only hides it in the web UI. The API returns every model's data.
 - **Times** are unix milliseconds unless a field's name says otherwise. Unknown values are `null`.
-- **Model names:** requests store the name the client sent, which can be an alias from llama-swap's config. Filters and per-model numbers go by the model's ID, and a filter for a model also matches its aliases.
+- **Model names:** requests store the name the client sent, which can be an alias from llama-swap's config. They also store the ID of the model that answered, because an alias can later move to another model. Filters and per-model numbers go by the model that answered. A filter can name the model by its ID or by one of its aliases.
 - **Inference goes through the same address.** Every path outside `/notus/` is passed on to llama-swap. So `POST /v1/chat/completions` and the other OpenAI-style endpoints work on the same host and port, and each call is recorded.
 
 ## For AI agents: MCP
@@ -77,7 +77,7 @@ Returns `{"requests": [...], "models": [...]}`, newest first, without the reques
 | `limit` | How many to return. Default 100, at most 20,000. |
 | `before` | Only requests with a lower ID than this. Use the last ID of one page to get the next. |
 | `since`, `until` | Only requests that started at or after, or at or before, this time (unix ms). |
-| `model` | Only this model, by ID or alias. |
+| `model` | Only requests this model answered, named by its ID or alias. An alias's requests from before it named this model are left out. |
 | `state` | `in_flight`, `done`, `failed`, `client_gone`, `interrupted` or `cancelled`. |
 | `q` | Text to find in the prompt previews (`preview`, `preview_end`, `last_preview`) or in the model name. |
 | `issue` | Only requests flagged with this kind of problem, such as `token_limit` or `context_full`. `any` matches any kind. Muted kinds don't count. |
@@ -86,6 +86,7 @@ Each request has, among other fields:
 
 - `id`, `started_at`, `first_token_at`, `finished_at`
 - `path` (such as `/v1/chat/completions`), `model`, `streaming`, `state`, `status_code`, `error`
+- `model_id`: the ID of the model that answered, when `model` is an alias. Left out when it is `model` itself, or isn't known yet.
 - `prompt_tokens` (includes cached ones), `cached_tokens`, `completion_tokens`
 - `prompt_per_second`, `predicted_per_second` (output speed), `prompt_ms`, `predicted_ms`
 - `draft_n` and `draft_accepted`: tokens drafted by speculative decoding, and how many the model kept. `null` when the server didn't report them.
@@ -132,7 +133,7 @@ A server-sent event stream that never ends on its own. Each event is one `data:`
 | `type` | Meaning |
 |---|---|
 | `hello` | Sent first. `in_flight` lists the requests running now, with their output so far. |
-| `start` | A request arrived. `start` holds its model, path, prompt preview and tags. |
+| `start` | A request arrived. `start` holds its model as the client named it (`model`), the ID of that model (`model_id`), its path, prompt preview and tags. |
 | `delta` | New output: `content`, `reasoning`, and `tools` (names of tool calls that began). |
 | `progress` | Prompt processing progress while waiting for the first token: `processed` (tokens done, cached ones included), `cache`, `per_second`, and `total` (the prompt's full size). Each is left out when the server doesn't give it. llama-server gives all but `total`. Strata gives `total`, and `processed` only when its counter is this request's. |
 | `finish` | A request ended. Fetch `/notus/api/requests/{id}?summary=1` for its final numbers. |

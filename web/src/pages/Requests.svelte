@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
-  import { listRequests, getRequestSummary, summaryFromStart, type ListFilter, type Summary } from '../lib/api'
+  import { listRequests, getRequestSummary, servedModel, summaryFromStart, type ListFilter, type Summary } from '../lib/api'
   import { fixed, shortBuild, when } from '../lib/format'
   import ModelMark from '../lib/ModelMark.svelte'
   import { issueKinds, issueMutes } from '../lib/issues.svelte'
@@ -13,7 +13,7 @@
   import { modelId } from '../lib/modelIds.svelte'
   import { knownModel } from '../lib/modelNames.svelte'
   import RequestDetail from '../lib/RequestDetail.svelte'
-  import { modelView, peerStatus, reachable, serverName, servers, type Server } from '../lib/servers.svelte'
+  import { modelView, peerStatus, reachable, requestModelTitle, serverName, servers, type Server } from '../lib/servers.svelte'
   import ServerIcon from '../lib/ServerIcon.svelte'
   import { sourceLabel, sourceTitle } from '../lib/source'
   import StatusPill from '../lib/StatusPill.svelte'
@@ -114,7 +114,7 @@
     `field-sizing-content max-w-[16rem] truncate rounded-md border bg-panel2 px-2 py-1 ${v ? 'border-primary/60 text-text' : 'border-line text-muted hover:text-text'}`
 
   // In-flight requests first, then newest first.
-  const visibleRows = $derived(rows.filter((r) => (r.state === 'in_flight' || r.started_at >= cutoff) && modelView(r.server).visible(r.model)))
+  const visibleRows = $derived(rows.filter((r) => (r.state === 'in_flight' || r.started_at >= cutoff) && modelView(r.server).visible(servedModel(r))))
   const shown = $derived([...visibleRows.filter((r) => r.state === 'in_flight'), ...visibleRows.filter((r) => r.state !== 'in_flight')])
   // Models in llama-swap's config come first, by the label shown. Models
   // only seen in older requests are listed after them.
@@ -223,7 +223,7 @@
   function matches(r: Summary) {
     const f = filter
     if (!targets.includes(r.server ?? '')) return false
-    if (f.model && modelView(r.server).id(r.model) !== (r.server ? f.model : modelId(f.model))) return false
+    if (f.model && modelView(r.server).id(servedModel(r)) !== (r.server ? f.model : modelId(f.model))) return false
     if (f.state && r.state !== f.state) return false
     if (f.since && r.started_at < f.since) return false
     // A request still in flight may yet have an issue, so it stays listed.
@@ -243,7 +243,7 @@
       if (e.type === 'start') {
         const r = { ...summaryFromStart(e.start), server }
         if (matches(r) && !rows.some((x) => rk(x) === rk(r))) rows = trim([r, ...rows])
-        const id = modelView(server).id(r.model)
+        const id = modelView(server).id(servedModel(r))
         if (id && !models.some((m) => m.id === id && m.servers.includes(server))) addModels(server, [id])
       } else if (e.type === 'finish' || e.type === 'settled') {
         const key = rk({ server, id: e.id })
@@ -291,7 +291,7 @@
   }
   // Each server's models compare only with themselves: the same model runs
   // at another speed on another machine.
-  const heat = $derived(heatMap(shown, heatCols, (r) => `${r.server ?? ''}:${modelView(r.server).id(r.model)}`))
+  const heat = $derived(heatMap(shown, heatCols, (r) => `${r.server ?? ''}:${modelView(r.server).id(servedModel(r))}`))
   const heatFg = (k: string, r: Summary) => heatColor(heat(k, r), heatStrength)
 
   // `group` puts a shared header over neighbouring columns. Only the token
@@ -1128,14 +1128,16 @@
     </td>
   {:else if k === 'model'}
     {@const mv = modelView(r.server)}
+    {@const sm = servedModel(r)}
+    {@const mtitle = requestModelTitle(mv, r)}
     {@const state = r.state === 'in_flight' ? (flight && !flight.firstTokenAt ? 'Waiting for the first token' : 'Streaming') : ''}
     {#if modelShow === 'icon'}
       {@const name = mv.requested(r.model)}
-      <td class="text-center" title={[name || 'No model', mv.title(r.model) !== name ? mv.title(r.model) : '', state].filter(Boolean).join('\n')}
-        ><ModelMark model={r.model} color={mv.color(r.model)} shape={mv.shape(r.model)} class={r.state === 'in_flight' ? 'pulse' : ''} /></td
+      <td class="text-center" title={[name || 'No model', mtitle !== name ? mtitle : '', state].filter(Boolean).join('\n')}
+        ><ModelMark model={sm} color={mv.color(sm)} shape={mv.shape(sm)} class={r.state === 'in_flight' ? 'pulse' : ''} /></td
       >
     {:else}
-      <td><ModelMark model={r.model} color={mv.color(r.model)} shape={mv.shape(r.model)} class="mr-1.5 {r.state === 'in_flight' ? 'pulse' : ''}" title={state || undefined} /><span title={mv.title(r.model)}>{mv.requested(r.model) || '–'}</span></td>
+      <td><ModelMark model={sm} color={mv.color(sm)} shape={mv.shape(sm)} class="mr-1.5 {r.state === 'in_flight' ? 'pulse' : ''}" title={state || undefined} /><span title={mtitle}>{mv.requested(r.model) || '–'}</span></td>
     {/if}
   {:else if k === 'status'}<td><StatusPill row={r} waiting={!!flight && !flight.firstTokenAt} /></td>
   {:else if k === 'source'}

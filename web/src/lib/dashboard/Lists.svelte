@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { servedModel } from '../api'
   import { loadTime, modelColor, when } from '../format'
   import ModelMark from '../ModelMark.svelte'
   import { live } from '../live.svelte'
@@ -14,7 +15,7 @@
   // named "@<id>:<model>" (peerModels.ts), as in the merged data.
   const flights = $derived(
     [['', live.flights] as const, ...[...live.peers].map(([server, f]) => [server, f] as const)]
-      .flatMap(([server, f]) => [...f.values()].map((fl) => ({ server, f: fl, model: qualify(server, fl.start.model) })))
+      .flatMap(([server, f]) => [...f.values()].map((fl) => ({ server, f: fl, model: qualify(server, servedModel(fl.start)) })))
       .filter((x) => privacy.visible(x.model))
       .sort((a, b) => a.f.start.started_at - b.f.start.started_at),
   )

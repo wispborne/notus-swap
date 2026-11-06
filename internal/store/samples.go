@@ -293,17 +293,18 @@ type ModelStat struct {
 }
 
 // ModelStats lists every model seen in requests or model events, with its
-// totals and its speeds on its current build (see ModelCurrentSpeeds). id
-// gives the model ID for a name that may be an alias, so an alias's requests
-// count toward its model.
+// totals and its speeds on its current build (see ModelCurrentSpeeds).
+// Requests count toward the model that answered them (model_id). id gives
+// the model ID for a name that may be an alias, for requests whose model
+// isn't worked out yet.
 func (s *Store) ModelStats(ctx context.Context, f SpeedFilter, id func(string) string) ([]ModelStat, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		WITH totals AS (
-			SELECT model, COUNT(*) AS n, SUM(state = 'failed') AS failed, MAX(started_at) AS last_used,
+			SELECT COALESCE(model_id, model) AS model, COUNT(*) AS n, SUM(state = 'failed') AS failed, MAX(started_at) AS last_used,
 				COALESCE(SUM(prompt_tokens), 0) AS pt, COALESCE(SUM(completion_tokens), 0) AS ct, SUM(energy_j) AS e,
 				COALESCE(SUM(cached_tokens), 0) AS cached,
 				COALESCE(SUM(CASE WHEN cached_tokens IS NOT NULL THEN prompt_tokens END), 0) AS cache_of
-			FROM requests WHERE model != '' GROUP BY model
+			FROM requests WHERE COALESCE(model_id, model) != '' GROUP BY COALESCE(model_id, model)
 		), loads AS (
 			SELECT model, COUNT(load_ms) AS n, AVG(load_ms) AS ms, MAX(at) AS last
 			FROM model_events WHERE to_state = 'ready' AND load_ms IS NOT NULL GROUP BY model

@@ -286,10 +286,10 @@ type Builds struct {
 
 // ModelBuilds lists a model's finished requests grouped by server build and
 // command, the group started most recently first. names are the model's ID
-// and aliases.
+// and aliases; see ListOptions.Models.
 func (s *Store) ModelBuilds(ctx context.Context, names []string, f SpeedFilter) (Builds, error) {
 	in, args := inList(names)
-	rows, err := s.db.QueryContext(ctx, `SELECT `+speedColumns+` FROM requests WHERE model IN `+in+` AND state = ? ORDER BY id`, append(args, StateDone)...)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+speedColumns+` FROM requests WHERE COALESCE(model_id, model) IN `+in+` AND state = ? ORDER BY id`, append(args, StateDone)...)
 	if err != nil {
 		return Builds{}, err
 	}
@@ -371,7 +371,7 @@ func (s *Store) ModelCurrentSpeeds(ctx context.Context, names []string, f SpeedF
 	var c CurrentSpeeds
 	in, args := inList(names)
 	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(build, ''), COALESCE(cmd_hash, '') FROM requests
-		WHERE model IN `+in+` AND state = ? AND (predicted_per_second IS NOT NULL OR prompt_per_second IS NOT NULL)
+		WHERE COALESCE(model_id, model) IN `+in+` AND state = ? AND (predicted_per_second IS NOT NULL OR prompt_per_second IS NOT NULL)
 		ORDER BY id DESC LIMIT 1`, append(slices.Clone(args), StateDone)...).Scan(&c.Build, &c.CmdHash)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -380,7 +380,7 @@ func (s *Store) ModelCurrentSpeeds(ctx context.Context, names []string, f SpeedF
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT `+speedColumns+` FROM requests
-		WHERE model IN `+in+` AND state = ? AND COALESCE(build, '') = ? AND COALESCE(cmd_hash, '') = ?
+		WHERE COALESCE(model_id, model) IN `+in+` AND state = ? AND COALESCE(build, '') = ? AND COALESCE(cmd_hash, '') = ?
 		ORDER BY id`, append(args, StateDone, c.Build, c.CmdHash)...)
 	if err != nil {
 		return nil, err

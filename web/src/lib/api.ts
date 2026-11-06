@@ -18,6 +18,8 @@ export interface Summary {
   method: string
   path: string
   model: string
+  /** The model that answered, when `model` is an alias. Missing when it is `model` or isn't known yet. */
+  model_id?: string
   streaming: boolean
   state: State
   status_code: number | null
@@ -165,6 +167,8 @@ export interface Start {
   method: string
   path: string
   model: string
+  /** The model that answered, which `model` may name by an alias. Missing while it isn't known. */
+  model_id?: string
   streaming: boolean
   preview: string
   preview_end: string
@@ -278,6 +282,13 @@ export async function retryRequest(id: number, server = ''): Promise<number> {
   const res = await post(api(server, `/notus/api/requests/${id}/retry`))
   return (await res.json()).id
 }
+
+/**
+ * The ID of the model that answered a request. A request names its model as
+ * the client sent it, which may be an alias, and an alias can move to another
+ * model later.
+ */
+export const servedModel = (r: { model: string; model_id?: string }): string => r.model_id || r.model
 
 /** A request row made from a live "start" event, before the store has more. */
 export function summaryFromStart(s: Start): Summary {

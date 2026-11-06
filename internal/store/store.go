@@ -162,6 +162,14 @@ var migrations = []string{
 	// cache hit rate. engine is a Strata model's engine settings, as JSON.
 	`ALTER TABLE requests ADD COLUMN server_stats TEXT;
 	ALTER TABLE model_props ADD COLUMN engine TEXT;`,
+	// model_id is the ID of the model that answered, while model is the name
+	// the client sent, which may be an alias. An alias can later move to
+	// another model, so the ID is kept as it was then. NULL until
+	// FillModelIDs works it out for requests stored before this column.
+	// Queries that group or filter by model use COALESCE(model_id, model),
+	// the same expression as the index.
+	`ALTER TABLE requests ADD COLUMN model_id TEXT;
+	CREATE INDEX requests_served ON requests(COALESCE(model_id, model));`,
 }
 
 func Open(path string) (*Store, error) {
@@ -213,6 +221,7 @@ type Begin struct {
 	Method       string
 	Path         string
 	Model        string
+	ModelID      string // the model ID Model named when the request arrived, or "" if not known yet
 	Streaming    bool
 	Preview      string // the start of the last user message, for lists
 	PreviewEnd   string // the end of the last user message
@@ -265,9 +274,9 @@ func (s *Store) Begin(ctx context.Context, b Begin) (int64, error) {
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO requests (started_at, method, path, model, streaming, state, request_bytes, prompt_preview, preview_end, last_preview, tags, retry_of, client_ip, user_agent)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		b.StartedAt.UnixMilli(), b.Method, b.Path, b.Model, b.Streaming, StateInFlight, b.RequestBytes, b.Preview, b.PreviewEnd, b.LastPreview, nilIfEmpty(b.Tags), nilIfZero(b.RetryOf),
+		`INSERT INTO requests (started_at, method, path, model, model_id, streaming, state, request_bytes, prompt_preview, preview_end, last_preview, tags, retry_of, client_ip, user_agent)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		b.StartedAt.UnixMilli(), b.Method, b.Path, b.Model, modelIDOrNil(b.Model, b.ModelID), b.Streaming, StateInFlight, b.RequestBytes, b.Preview, b.PreviewEnd, b.LastPreview, nilIfEmpty(b.Tags), nilIfZero(b.RetryOf),
 		nilIfEmpty(b.ClientIP), nilIfEmpty(b.UserAgent))
 	if err != nil {
 		return 0, err
@@ -397,6 +406,7 @@ type Record struct {
 	FinishedAt         *time.Time
 	Method, Path       string
 	Model              string
+	ModelID            string // the model that answered; "" until FillModelIDs runs
 	Streaming          bool
 	State              string
 	StatusCode         *int
@@ -443,13 +453,23 @@ type Record struct {
 	Issues []string
 }
 
+// Served is the ID of the model that answered, or the name the request
+// used while that isn't known.
+func (r *Record) Served() string {
+	if r.ModelID != "" {
+		return r.ModelID
+	}
+	return r.Model
+}
+
 var ErrNotFound = errors.New("request not found")
 
 const metaCols = `r.id, r.started_at, r.first_byte_at, r.first_token_at, r.finished_at, r.method, r.path,
 	r.model, r.streaming, r.state, r.status_code, r.error, r.prompt_tokens, r.completion_tokens,
 	r.prompt_ms, r.predicted_ms, r.prompt_per_second, r.predicted_per_second, r.request_bytes,
 	r.response_bytes, r.prompt_preview, r.energy_j, r.cached_tokens, r.finish_reason, r.n_ctx, r.build, r.cmd_hash, r.tags, r.queued_ms, r.overlap_ms, r.overlap_n, r.retry_of,
-	r.client_ip, r.user_agent, COALESCE(r.preview_end, ''), COALESCE(r.last_preview, ''), r.draft_n, r.draft_accepted, r.server_stats`
+	r.client_ip, r.user_agent, COALESCE(r.preview_end, ''), COALESCE(r.last_preview, ''), r.draft_n, r.draft_accepted, r.server_stats,
+	COALESCE(r.model_id, '')`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -461,7 +481,8 @@ func scanMeta(row scanner, r *Record, extra ...any) error {
 		&r.Model, &r.Streaming, &r.State, &r.StatusCode, &r.Error, &r.PromptTokens, &r.CompletionTokens,
 		&r.PromptMs, &r.PredictedMs, &r.PromptPerSecond, &r.PredictedPerSecond, &r.RequestBytes,
 		&r.ResponseBytes, &r.Preview, &r.EnergyJ, &r.CachedTokens, &r.FinishReason, &r.NCtx, &r.Build, &r.CmdHash, &r.Tags, &r.QueuedMs, &r.OverlapMs, &r.OverlapN, &r.RetryOf,
-		&r.ClientIP, &r.UserAgent, &r.PreviewEnd, &r.LastPreview, &r.DraftN, &r.DraftAccepted, &r.ServerStats}, extra...)
+		&r.ClientIP, &r.UserAgent, &r.PreviewEnd, &r.LastPreview, &r.DraftN, &r.DraftAccepted, &r.ServerStats,
+		&r.ModelID}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return err
 	}
@@ -510,8 +531,10 @@ func (s *Store) GetSummary(ctx context.Context, id int64) (*Record, error) {
 type ListOptions struct {
 	BeforeID int64 // only requests older than this one, for paging
 	Limit    int   // default 100, at most 20,000
-	// Models keeps requests for any of these names: a model's ID and its
-	// aliases, since requests may use any of them.
+	// Models keeps requests answered by a model with any of these names: a
+	// model's ID and its aliases. Requests whose model is known match by its
+	// ID only, so an alias's requests from before it moved to this model
+	// stay with the model that answered them.
 	Models []string
 	State  string
 	Search string // matched against the prompt previews and the model
@@ -549,7 +572,7 @@ func (s *Store) List(ctx context.Context, o ListOptions) ([]Record, error) {
 	}
 	if len(o.Models) > 0 {
 		in, names := inList(o.Models)
-		q += ` AND r.model IN ` + in
+		q += ` AND COALESCE(r.model_id, r.model) IN ` + in
 		args = append(args, names...)
 	}
 	if o.State != "" {
@@ -607,7 +630,7 @@ type Timing struct {
 	StartedAt          int64    `json:"started_at"`
 	FirstTokenAt       *int64   `json:"first_token_at"`
 	FinishedAt         *int64   `json:"finished_at"`
-	Model              string   `json:"model"`
+	Model              string   `json:"model"` // the model's ID, not the name the client sent
 	State              string   `json:"state"`
 	PromptTokens       *int64   `json:"prompt_tokens"`
 	CompletionTokens   *int64   `json:"completion_tokens"`
@@ -624,7 +647,7 @@ type Timing struct {
 // than List over a long range.
 func (s *Store) Timings(ctx context.Context, from, to time.Time, limit int) ([]Timing, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, started_at, first_token_at, finished_at, model, state, prompt_tokens, completion_tokens,
+		`SELECT id, started_at, first_token_at, finished_at, COALESCE(model_id, model), state, prompt_tokens, completion_tokens,
 			cached_tokens, prompt_ms, prompt_per_second, predicted_per_second, energy_j, queued_ms
 		 FROM requests WHERE started_at >= ? AND started_at <= ? ORDER BY id DESC LIMIT ?`,
 		from.UnixMilli(), to.UnixMilli(), limit)
@@ -655,9 +678,10 @@ func inList(names []string) (string, []any) {
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// Models lists every model name seen, for filters.
+// Models lists the ID of every model that answered a request, for filters.
+// Requests whose model isn't worked out yet give the name they used.
 func (s *Store) Models(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT model FROM requests WHERE model != '' ORDER BY model`)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT COALESCE(model_id, model) AS m FROM requests WHERE m != '' ORDER BY m`)
 	if err != nil {
 		return nil, err
 	}
@@ -686,6 +710,15 @@ func timeOrNil(v sql.NullInt64) *time.Time {
 	}
 	t := time.UnixMilli(v.Int64)
 	return &t
+}
+
+// modelIDOrNil is what Begin stores as model_id: NULL when the model the
+// name stands for isn't known yet, so FillModelIDs works it out later.
+func modelIDOrNil(model, id string) any {
+	if model == "" {
+		return ""
+	}
+	return nilIfEmpty(id)
 }
 
 func nilIfEmpty(s string) any {

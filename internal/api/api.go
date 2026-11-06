@@ -119,6 +119,9 @@ type Summary struct {
 	Method             string   `json:"method"`
 	Path               string   `json:"path"`
 	Model              string   `json:"model"`
+	// ModelID is the model that answered, when Model is an alias. Empty
+	// when it is Model itself or isn't known yet.
+	ModelID            string   `json:"model_id,omitempty"`
 	Streaming          bool     `json:"streaming"`
 	State              string   `json:"state"`
 	StatusCode         *int     `json:"status_code"`
@@ -187,7 +190,7 @@ func summary(r *store.Record) Summary {
 	return Summary{
 		Tags: tags, ID: r.ID, StartedAt: r.StartedAt.UnixMilli(), FirstByteAt: ms(r.FirstByteAt),
 		FirstTokenAt: ms(r.FirstTokenAt), FinishedAt: ms(r.FinishedAt), Method: r.Method, Path: r.Path,
-		Model: r.Model, Streaming: r.Streaming, State: r.State, StatusCode: r.StatusCode, Error: r.Error,
+		Model: r.Model, ModelID: aliasModel(r), Streaming: r.Streaming, State: r.State, StatusCode: r.StatusCode, Error: r.Error,
 		PromptTokens: r.PromptTokens, CompletionTokens: r.CompletionTokens, CachedTokens: r.CachedTokens, PromptMs: r.PromptMs,
 		PredictedMs: r.PredictedMs, PromptPerSecond: r.PromptPerSecond, PredictedPerSecond: r.PredictedPerSecond,
 		DraftN: r.DraftN, DraftAccepted: r.DraftAccepted, ServerStats: server,
@@ -322,7 +325,7 @@ func (a *API) get(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Issues, d.IssueDetails = []string{}, []IssueOut{}
 	for _, is := range issues {
-		muted := slices.Contains(mutes, store.IssueMute{Kind: is.Kind, Model: rec.Model})
+		muted := slices.Contains(mutes, store.IssueMute{Kind: is.Kind, Model: rec.Served()})
 		d.IssueDetails = append(d.IssueDetails, IssueOut{Issue: is, Muted: muted})
 		if !muted {
 			d.Issues = append(d.Issues, is.Kind)
@@ -497,4 +500,13 @@ func writeJSONGzip(w http.ResponseWriter, r *http.Request, v any) {
 func (a *API) fail(w http.ResponseWriter, err error) {
 	a.Log.Error("api", "err", err)
 	http.Error(w, "internal error", http.StatusInternalServerError)
+}
+
+// aliasModel is Summary.ModelID: the model that answered r, when r named it
+// by an alias.
+func aliasModel(r *store.Record) string {
+	if r.ModelID == r.Model {
+		return ""
+	}
+	return r.ModelID
 }

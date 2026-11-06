@@ -173,6 +173,37 @@ func decoded(raw json.RawMessage) int64 {
 	return 0
 }
 
+// LookupID is ID, with ok false until llama-swap's model list has been read
+// once, when an alias can't be told from a model ID.
+func (m *Monitor) LookupID(name string) (id string, ok bool) {
+	m.mu.Lock()
+	ok = m.states != nil
+	m.mu.Unlock()
+	if !ok {
+		return "", false
+	}
+	return m.ID(name), true
+}
+
+// Aliases maps each alias in llama-swap's config to its model's ID. ok is
+// false until llama-swap's model list has been read once.
+func (m *Monitor) Aliases() (aliases map[string]string, ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.states == nil {
+		return nil, false
+	}
+	aliases = map[string]string{}
+	for _, k := range m.status.Known {
+		for _, a := range k.Aliases {
+			if _, seen := aliases[a]; !seen {
+				aliases[a] = k.Model
+			}
+		}
+	}
+	return aliases, true
+}
+
 // ID gives the model ID for a name that may be an alias. A name that isn't
 // known is returned as it is.
 func (m *Monitor) ID(name string) string {

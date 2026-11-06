@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { cancelRequest, getRequest, retryRequest, type Detail, type Summary } from './api'
+  import { cancelRequest, getRequest, retryRequest, servedModel, type Detail, type Summary } from './api'
   import { bytes, duration, joules, num, pct, shortBuild, when } from './format'
   import ModelMark from './ModelMark.svelte'
   import { describe, issueMutes } from './issues.svelte'
@@ -7,7 +7,7 @@
   import { live, liveIn, liveOutSpeed } from './live.svelte'
   import { expertShares } from './experts'
   import Markdown from './Markdown.svelte'
-  import { modelView, serverName, servers } from './servers.svelte'
+  import { modelView, requestModelTitle, serverName, servers } from './servers.svelte'
   import ServerIcon from './ServerIcon.svelte'
   import RequestMessages from './RequestMessages.svelte'
   import StatusPill from './StatusPill.svelte'
@@ -213,6 +213,7 @@
 
   const issues = $derived((detail?.issue_details ?? []).filter((i) => !i.muted))
   const muted = $derived((detail?.issue_details ?? []).filter((i) => i.muted))
+  const served = $derived(servedModel(row))
 
   function pretty(v: unknown) {
     return typeof v === 'string' ? v : JSON.stringify(v, null, 2)
@@ -236,8 +237,8 @@
   <div class="mb-2 flex flex-wrap items-center gap-2">
     <span class="font-mono text-[15px] font-semibold">#{row.id}</span>
     <StatusPill {row} waiting={inFlight && !firstToken} />
-    <ModelMark model={row.model} color={mv.color(row.model)} shape={mv.shape(row.model)} />
-    <span title={mv.title(row.model)}>{mv.requested(row.model) || '(no model)'}</span>
+    <ModelMark model={served} color={mv.color(served)} shape={mv.shape(served)} />
+    <span title={requestModelTitle(mv, row)}>{mv.requested(row.model) || '(no model)'}</span>
     {#if host}<span class="flex items-center gap-1 text-muted">on <ServerIcon server={servers.get(host)} />{serverName(servers.get(host))}</span>{/if}
     {#if row.build}<span class="font-mono text-xs text-muted" title="Server build {row.build}">{shortBuild(row.build)}</span>{/if}
     <span class="text-muted">{when(row.started_at)}</span>
@@ -292,8 +293,8 @@
         {#if d.config}<a data-nav class="text-primary hover:underline" href={host ? `/notus/config?server=${host}` : '/notus/config'}>Open Model Config</a>{/if}
         <span class="flex-1"></span>
         <!-- Mutes are kept on the server that runs the model. -->
-        <button class="text-dim hover:text-text" onclick={() => issueMutes.set(issue.kind, row.model, true, host)}>
-          Don't flag this for {mv.label(row.model) || 'requests with no model'}
+        <button class="text-dim hover:text-text" onclick={() => issueMutes.set(issue.kind, served, true, host)}>
+          Don't flag this for {mv.label(served) || 'requests with no model'}
         </button>
       </div>
     </div>
@@ -302,7 +303,7 @@
     <div class="mb-2 flex flex-wrap items-baseline gap-x-2 text-xs text-dim">
       Muted for this model:
       {#each muted as issue (issue.kind)}
-        <span>{describe(issue).title} <button class="text-primary hover:underline" onclick={() => issueMutes.set(issue.kind, row.model, false, host)}>Unmute</button></span>
+        <span>{describe(issue).title} <button class="text-primary hover:underline" onclick={() => issueMutes.set(issue.kind, served, false, host)}>Unmute</button></span>
       {/each}
     </div>
   {/if}

@@ -16,6 +16,9 @@ type Start struct {
 	Method    string `json:"method"`
 	Path      string `json:"path"`
 	Model     string `json:"model"`
+	// ModelID is the ID of the model Model names, which may be an alias.
+	// Empty when llama-swap's model list hasn't been read yet.
+	ModelID   string `json:"model_id,omitempty"`
 	Streaming bool   `json:"streaming"`
 	Preview   string `json:"preview"`
 	// PreviewEnd is the end of the last user message, and LastPreview the
@@ -86,6 +89,9 @@ type Hub struct {
 	// Props, if set, looks up a model's limits (context size and default
 	// output limit) for the issue checks. It returns nil when they aren't known.
 	Props func(model string) *store.ModelProps
+	// ModelID, if set, gives the model ID for a name that may be an alias,
+	// with ok false while that isn't known yet.
+	ModelID func(name string) (id string, ok bool)
 	// Cmd, if set, gives the hash of the command llama-swap started a model
 	// with, or "" when it isn't known.
 	Cmd func(model string) string

@@ -268,7 +268,9 @@ func run(log *slog.Logger, logs *logbuf.Buffer, listen, upstream, dbPath string,
 		go learnProps(ctx, log, st, monitor, props, model)
 		go learnCmd(ctx, log, st, monitor, cmds, model)
 	}
+	hub.ModelID = monitor.LookupID
 	go monitor.Run(ctx, 2*time.Second)
+	go fillModelIDs(ctx, log, st, monitor)
 
 	servers, err := peers.Open(ctx, st, log)
 	if err != nil {
@@ -527,6 +529,30 @@ func (c *cmdHashes) get(model string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.m[model]
+}
+
+// fillModelIDs works out which model answered each request stored without
+// one (Store.FillModelIDs), once llama-swap's model list has been read, since
+// it needs to know which names are aliases.
+func fillModelIDs(ctx context.Context, log *slog.Logger, st *store.Store, monitor *llamaswap.Monitor) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		if aliases, ok := monitor.Aliases(); ok {
+			n, err := st.FillModelIDs(ctx, aliases)
+			if err != nil {
+				log.Error("could not work out the model of older requests", "err", err)
+			} else if n > 0 {
+				log.Info("worked out the model of older requests", "count", n)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // learnCmd reads the command llama-swap started a model with, once the model

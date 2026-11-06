@@ -327,6 +327,16 @@ const homeView: ModelView = {
   id: modelId,
 }
 
+/**
+ * A request's model tooltip: the model that answered, then the alias the
+ * request used, if it used one.
+ */
+export function requestModelTitle(mv: ModelView, r: { model: string; model_id?: string }): string | undefined {
+  const id = r.model_id || r.model
+  const title = mv.title(id)
+  return r.model && r.model !== id ? [title, `Requested as: ${r.model}`].filter(Boolean).join('\n') : title
+}
+
 /** A server's ModelView. '' is this server. */
 export function modelView(server: string | undefined): ModelView {
   if (!server) return homeView

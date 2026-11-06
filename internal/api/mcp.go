@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -131,6 +132,7 @@ type mcpRequest struct {
 	ID           int64    `json:"id"`
 	Started      string   `json:"started"`
 	Model        string   `json:"model"`
+	ModelID      string   `json:"model_id,omitempty"` // the model that answered, when model is an alias
 	Path         string   `json:"path"`
 	State        string   `json:"state"`
 	StatusCode   *int     `json:"status_code,omitempty"`
@@ -168,7 +170,7 @@ func toMCPRequest(s Summary) mcpRequest {
 		return &d
 	}
 	out := mcpRequest{
-		ID: s.ID, Started: msTime(s.StartedAt), Model: s.Model, Path: s.Path, State: s.State, StatusCode: s.StatusCode,
+		ID: s.ID, Started: msTime(s.StartedAt), Model: s.Model, ModelID: s.ModelID, Path: s.Path, State: s.State, StatusCode: s.StatusCode,
 		Error: s.Error, PromptTokens: s.PromptTokens, CachedTokens: s.CachedTokens, OutputTokens: s.CompletionTokens,
 		TTFTMs: since(s.FirstTokenAt), DurationMs: since(s.FinishedAt), QueuedMs: s.QueuedMs,
 		PromptTPS: round1(s.PromptPerSecond), OutputTPS: round1(s.PredictedPerSecond), DraftN: s.DraftN, DraftKept: s.DraftAccepted, Server: s.ServerStats, EnergyJ: round1(s.EnergyJ),
@@ -234,7 +236,7 @@ func (a *API) mcpListRequests(ctx context.Context, req *mcp.CallToolRequest, in 
 		NextBefore int64        `json:"next_before,omitempty"`
 	}{Requests: []mcpRequest{}}
 	for i := range recs {
-		if visible(recs[i].Model) {
+		if visible(recs[i].Served()) {
 			out.Requests = append(out.Requests, toMCPRequest(summary(&recs[i])))
 		}
 	}
@@ -266,7 +268,7 @@ func (a *API) mcpGetRequest(ctx context.Context, req *mcp.CallToolRequest, in ge
 	if ask != nil || err != nil {
 		return ask, nil, err
 	}
-	if !visible(rec.Model) {
+	if !visible(rec.Served()) {
 		return nil, nil, fmt.Errorf("there is no request %d", in.ID)
 	}
 	var parsed capture.Parsed
@@ -310,7 +312,7 @@ func (a *API) mcpGetRequest(ctx context.Context, req *mcp.CallToolRequest, in ge
 		return nil, nil, err
 	}
 	for _, is := range issues {
-		out.IssueDetails = append(out.IssueDetails, IssueOut{Issue: is, Muted: slices.Contains(mutes, store.IssueMute{Kind: is.Kind, Model: rec.Model})})
+		out.IssueDetails = append(out.IssueDetails, IssueOut{Issue: is, Muted: slices.Contains(mutes, store.IssueMute{Kind: is.Kind, Model: rec.Served()})})
 	}
 	return nil, out, nil
 }
@@ -386,7 +388,7 @@ func (a *API) mcpStatus(ctx context.Context, req *mcp.CallToolRequest, in hidden
 		})
 	}
 	for _, f := range flights {
-		if !visible(f.Start.Model) {
+		if !visible(cmp.Or(f.Start.ModelID, f.Start.Model)) {
 			continue
 		}
 		fl := flight{ID: f.Start.ID, Started: msTime(f.Start.StartedAt), Model: f.Start.Model, Path: f.Start.Path, Preview: f.Start.Preview, OutputChunks: f.Chunks}

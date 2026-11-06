@@ -27,7 +27,7 @@ type IssueMute struct {
 // unmuted is a condition on request_issues i, joined to requests r, that
 // leaves out muted issues. It takes one argument: the mutes as a JSON list.
 const unmuted = `NOT EXISTS (SELECT 1 FROM json_each(?) m
-	WHERE json_extract(m.value, '$.kind') = i.kind AND json_extract(m.value, '$.model') = r.model)`
+	WHERE json_extract(m.value, '$.kind') = i.kind AND json_extract(m.value, '$.model') = COALESCE(r.model_id, r.model))`
 
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
@@ -216,7 +216,7 @@ func (s *Store) CheckRows(ctx context.Context, after int64, limit int, models []
 	args := []any{after, StateInFlight}
 	if models != nil {
 		names, _ := json.Marshal(models)
-		q += ` AND r.n_ctx IS NULL AND r.model IN (SELECT value FROM json_each(?))`
+		q += ` AND r.n_ctx IS NULL AND COALESCE(r.model_id, r.model) IN (SELECT value FROM json_each(?))`
 		args = append(args, string(names))
 	}
 	q += ` ORDER BY r.id LIMIT ?`
