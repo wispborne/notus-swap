@@ -87,6 +87,20 @@ html {
   animation: pulse-soft 1.2s ease-in-out infinite;
 }
 
+/* A Requests row still in flight: a pulsing bar down its left edge. The row's
+   tint is set in Requests.svelte, so hover and the selected row still win. */
+tr.row-live > td:first-child {
+  position: relative;
+}
+tr.row-live > td:first-child::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--color-secondary);
+  animation: pulse-soft 1.2s ease-in-out infinite;
+}
+
 /* The site's tooltip, which follows the mouse (lib/tooltip.ts). */
 .site-tooltip {
   position: fixed;

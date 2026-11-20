@@ -1366,8 +1366,7 @@
       {#each shown as r (rk(r))}
         {@const flight = r.state === 'in_flight' ? live.of(r.server ?? '')?.get(r.id) : undefined}
         <tr
-          class="cursor-pointer [&>td]:border-b [&>td]:border-line-soft [&>td]:px-(--cell-px) [&>td]:py-1.5 [&>td]:whitespace-nowrap {current === rk(r) ? '[&>td]:bg-primary/10' : 'hover:[&>td]:bg-hover'}"
-          onclick={() => rowClick(r)}
+          class="cursor-pointer [&>td]:border-b [&>td]:border-line-soft [&>td]:px-(--cell-px) [&>td]:py-1.5 [&>td]:whitespace-nowrap {current === rk(r) ? '[&>td]:bg-primary/10' : `${r.state === 'in_flight' ? '[&>td]:bg-secondary/[0.07]' : ''} hover:[&>td]:bg-hover`} {r.state === 'in_flight' ? 'row-live' : ''}"          onclick={() => rowClick(r)}
         >
           {#each visibleCols as c}{@render cell(c.key, r, flight)}{/each}
         </tr>

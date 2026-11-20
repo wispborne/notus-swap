@@ -323,7 +323,7 @@ notus-swap is a **separate layer**, not a fork. This is decided.
 - Dense spacing, like Grafana, on Dashboard, Requests, and Logs. Normal spacing on Config and Settings.
 - Models and Logs follow llama-swap's pages.
 - **Requests page:**
-  - A dense, full-width table with one row per request. In-flight requests are listed first and update live.
+  - A dense, full-width table with one row per request. In-flight requests are listed first and update live. Their rows have a light secondary-colour tint and a pulsing 2 px bar down the left edge (`row-live` in `app.css`), so they stand out even with the Status column hidden.
   - The table scrolls inside its own box, sized to fit the screen, so its header stays pinned. The box can't let the header stick to the page instead, because it also scrolls sideways. "Load older" is inside the box, at the end.
   - The prompt column shows about 20 characters, then an ellipsis. Its column setting picks the text: the last message of any kind (the default; agents end with a tool result, shown as `Tool result: ...`), the start of the last user message, or the end of it. Clients often start every user message with the same text, so the start alone didn't tell rows apart. `peekRequest` in `parse.go` stores all three (`prompt_preview`, `preview_end`, `last_preview`); `Store.FillPreviews` filled in stored requests once at startup.
   - The filters, the time range and the open request are kept in the URL (`?q=`, `model`, `state`, `issue`, `range`, `open`), so a reload or a shared link comes back to the same place.
