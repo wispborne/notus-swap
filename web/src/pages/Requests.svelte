@@ -373,8 +373,8 @@
   type Grouping = 'phase' | 'kind'
   const groupings: Record<Grouping, [Col, string, string][]> = {
     phase: [
-      ['in', 'Prompt', 'Tokens'],
-      ['in_tps', 'Prompt', 't/s'],
+      ['in', 'Input', 'Tokens'],
+      ['in_tps', 'Input', 't/s'],
       ['out', 'Output', 'Tokens'],
       ['out_tps', 'Output', 't/s'],
     ],
@@ -1314,7 +1314,7 @@
         </label>
       {/each}
       <div class="mt-1 border-t border-line-soft px-1.5 pt-1.5 pb-0.5 text-xs text-dim">Group token columns</div>
-      {#each [['phase', 'Prompt / Output'], ['kind', 'Tokens / Speed']] as const as [g, label]}
+      {#each [['phase', 'Input / Output'], ['kind', 'Tokens / Speed']] as const as [g, label]}
         <label class="flex cursor-pointer items-center gap-2 rounded px-1.5 py-0.5 hover:bg-hover">
           <input type="radio" name="requests-grouping" class="accent-primary" checked={grouping === g} onchange={() => setGrouping(g)} />
           {label}
