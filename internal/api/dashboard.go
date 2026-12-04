@@ -104,6 +104,9 @@ type Dashboard struct {
 	Requests    []store.Timing     `json:"requests"`
 	ModelEvents []store.ModelEvent `json:"model_events"`
 	Energy      Energy             `json:"energy"`
+	// PerfProblem says why llama-swap gives no CPU and RAM readings, such
+	// as a version too old to have them.
+	PerfProblem string `json:"perf_problem,omitempty"`
 }
 
 type Card struct {
@@ -148,6 +151,9 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d := Dashboard{From: from.UnixMilli(), To: now.UnixMilli(), Cards: []Card{}}
+	if a.Perf != nil {
+		d.PerfProblem = a.Perf.Problem()
+	}
 
 	var err error
 	// About 600 buckets across the range.

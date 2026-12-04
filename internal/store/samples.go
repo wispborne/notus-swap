@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -23,22 +25,38 @@ const (
 
 var tierKeep = map[int]time.Duration{TierSecond: 24 * time.Hour, TierMinute: 30 * 24 * time.Hour}
 
-// Sample is one source's readings for one bucket. Nil means not reported.
+// Sample is one source's readings for one bucket. Nil means not reported,
+// and is left out of the JSON.
 //
-// Sources are "gpu:<pci address>" (kind "gpu"), "igpu:<pci>" (built-in
-// graphics, kind "igpu"), "gpus" (all dedicated cards added up), "cpu", and
-// "system" (the at-the-wall estimate).
+// notus-swap's own sources are "gpu:<pci address>" (kind "gpu"),
+// "igpu:<pci>" (built-in graphics, kind "igpu"), "gpus" (all dedicated cards
+// added up), "cpu", and "system" (the at-the-wall estimate).
+//
+// Readings from llama-swap's performance monitor (metrics.PerfPoller) are
+// "core:<n>" (kind "core": one CPU core's Busy) and "ram" (kind "ram": the
+// Mem and Swap fields). Fan and MemTempC are added to the "gpu:" and "igpu:"
+// rows. llama-swap reads every few seconds, so these fill only some rows.
 type Sample struct {
 	Source    string   `json:"source"`
 	Kind      string   `json:"kind"`
-	Watts     *float64 `json:"watts"`
-	TempC     *float64 `json:"temp_c"`
-	VRAMUsed  *float64 `json:"vram_used"`
-	VRAMTotal *float64 `json:"vram_total"`
-	Busy      *float64 `json:"busy"`
+	Watts     *float64 `json:"watts,omitempty"`
+	TempC     *float64 `json:"temp_c,omitempty"`
+	VRAMUsed  *float64 `json:"vram_used,omitempty"`
+	VRAMTotal *float64 `json:"vram_total,omitempty"`
+	Busy      *float64 `json:"busy,omitempty"`
+	Fan       *float64 `json:"fan,omitempty"`        // percent of the fan's top speed
+	MemTempC  *float64 `json:"mem_temp_c,omitempty"` // VRAM temperature
+	MemUsed   *float64 `json:"mem_used,omitempty"`   // RAM in bytes
+	MemFree   *float64 `json:"mem_free,omitempty"`
+	MemTotal  *float64 `json:"mem_total,omitempty"`
+	SwapUsed  *float64 `json:"swap_used,omitempty"`
+	SwapTotal *float64 `json:"swap_total,omitempty"`
 }
 
-// InsertSamples stores one second's readings.
+// InsertSamples stores one second's readings. A row that already exists
+// for that second and source keeps the fields this one leaves nil, because
+// notus-swap's sampler and the llama-swap poller each write part of a GPU's
+// row.
 func (s *Store) InsertSamples(ctx context.Context, at time.Time, rows []Sample) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -48,14 +66,37 @@ func (s *Store) InsertSamples(ctx context.Context, at time.Time, rows []Sample) 
 	ts := at.Unix()
 	for _, r := range rows {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT OR REPLACE INTO samples (tier, ts, source, kind, watts, temp_c, vram_used, vram_total, busy)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			TierSecond, ts, r.Source, r.Kind, r.Watts, r.TempC, r.VRAMUsed, r.VRAMTotal, r.Busy); err != nil {
+			`INSERT INTO samples (tier, ts, source, kind, `+sampleCols+`)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (tier, source, ts) DO UPDATE SET kind = excluded.kind, `+keepCols,
+			TierSecond, ts, r.Source, r.Kind, r.Watts, r.TempC, r.VRAMUsed, r.VRAMTotal, r.Busy,
+			r.Fan, r.MemTempC, r.MemUsed, r.MemFree, r.MemTotal, r.SwapUsed, r.SwapTotal); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
+
+// The reading columns, in the order of Sample's fields.
+const sampleCols = `watts, temp_c, vram_used, vram_total, busy, fan, mem_temp_c, mem_used, mem_free, mem_total, swap_used, swap_total`
+
+// keepCols sets each reading column to the new value, or keeps the old one
+// where the new one is NULL.
+var keepCols = func() string {
+	var b strings.Builder
+	for i, c := range strings.Split(sampleCols, ", ") {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(&b, "%s = COALESCE(excluded.%s, %s)", c, c, c)
+	}
+	return b.String()
+}()
+
+// sampleAvg averages each reading column over a bucket. Totals take the
+// largest value instead.
+const sampleAvg = `AVG(watts), AVG(temp_c), AVG(vram_used), MAX(vram_total), AVG(busy), AVG(fan), AVG(mem_temp_c),
+	AVG(mem_used), AVG(mem_free), MAX(mem_total), AVG(swap_used), MAX(swap_total)`
 
 // Rollup averages finished minutes of 1-second rows into minute rows, and
 // finished hours of minute rows into hour rows, for buckets that start after
@@ -66,8 +107,8 @@ func (s *Store) Rollup(ctx context.Context, now time.Time, since time.Duration) 
 		end := now.Unix() / int64(step.to) * int64(step.to) // start of the unfinished bucket
 		start := now.Add(-since).Unix() / int64(step.to) * int64(step.to)
 		if _, err := s.db.ExecContext(ctx,
-			`INSERT OR REPLACE INTO samples (tier, ts, source, kind, watts, temp_c, vram_used, vram_total, busy)
-			 SELECT ?, (ts / ?) * ?, source, MAX(kind), AVG(watts), AVG(temp_c), AVG(vram_used), MAX(vram_total), AVG(busy)
+			`INSERT OR REPLACE INTO samples (tier, ts, source, kind, `+sampleCols+`)
+			 SELECT ?, (ts / ?) * ?, source, MAX(kind), `+sampleAvg+`
 			 FROM samples WHERE tier = ? AND ts >= ? AND ts < ?
 			 GROUP BY source, ts / ?`,
 			step.to, step.to, step.to, step.from, start, end, step.to); err != nil {
@@ -127,7 +168,7 @@ func (s *Store) Series(ctx context.Context, now, from, to time.Time, bucket int6
 
 func (s *Store) seriesOf(ctx context.Context, out *[]Point, source string, tier int64, from, to time.Time, bucket int64) error {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT (ts / ?) * ? AS b, MAX(kind), AVG(watts), AVG(temp_c), AVG(vram_used), MAX(vram_total), AVG(busy)
+		`SELECT (ts / ?) * ? AS b, MAX(kind), `+sampleAvg+`
 		 FROM samples WHERE tier = ? AND source = ? AND ts >= ? AND ts <= ?
 		 GROUP BY b`,
 		bucket, bucket, tier, source, from.Unix(), to.Unix())
@@ -137,7 +178,8 @@ func (s *Store) seriesOf(ctx context.Context, out *[]Point, source string, tier 
 	defer rows.Close()
 	for rows.Next() {
 		p := Point{Sample: Sample{Source: source}}
-		if err := rows.Scan(&p.T, &p.Kind, &p.Watts, &p.TempC, &p.VRAMUsed, &p.VRAMTotal, &p.Busy); err != nil {
+		if err := rows.Scan(&p.T, &p.Kind, &p.Watts, &p.TempC, &p.VRAMUsed, &p.VRAMTotal, &p.Busy,
+			&p.Fan, &p.MemTempC, &p.MemUsed, &p.MemFree, &p.MemTotal, &p.SwapUsed, &p.SwapTotal); err != nil {
 			return err
 		}
 		*out = append(*out, p)

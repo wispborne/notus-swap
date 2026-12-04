@@ -35,6 +35,9 @@ type API struct {
 	Hub       *capture.Hub
 	LlamaSwap *llamaswap.Monitor
 	Metrics   *metrics.Recorder
+	// Perf copies llama-swap's CPU and RAM readings into samples. Nil in
+	// tests.
+	Perf *metrics.PerfPoller
 	Config    *llamaconfig.Editor
 	// ConfigHeld holds a config save until no requests are in flight.
 	ConfigHeld *llamaconfig.Held

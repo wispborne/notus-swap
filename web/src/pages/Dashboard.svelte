@@ -10,6 +10,7 @@
     fetchDashboard,
     fetchLayout,
     fetchPeerDashboard,
+    hostsOf,
     median,
     mergeDashboards,
     modelStats,
@@ -33,6 +34,9 @@
   import PowerChart from '../lib/dashboard/PowerChart.svelte'
   import RequestsPerBucket from '../lib/dashboard/RequestsPerBucket.svelte'
   import Timeline from '../lib/dashboard/Timeline.svelte'
+  import CpuChart from '../lib/dashboard/CpuChart.svelte'
+  import GpuTable from '../lib/dashboard/GpuTable.svelte'
+  import MemoryChart from '../lib/dashboard/MemoryChart.svelte'
   import { zoom } from '../lib/dashboard/zoom.svelte'
   import { privacy } from '../lib/privacy.svelte'
   import { isSocketSensor, status } from '../lib/status.svelte'
@@ -70,6 +74,9 @@
     jpt: { title: 'Energy per token (J/tok)', minW: 3, minH: 3, legend: true },
     rpm: { title: 'Requests', minW: 4, minH: 3 },
     power: { title: 'Power', minW: 4, minH: 3 },
+    gpus: { title: 'GPUs', minW: 6, minH: 3 },
+    cpu: { title: 'CPU', minW: 4, minH: 4 },
+    mem: { title: 'Memory', minW: 4, minH: 3 },
   }
   const DEFAULT: Item[] = [
     { id: 'g_power', x: 0, y: 0, w: 2, h: 3 },
@@ -90,7 +97,12 @@
     { id: 'ttft', x: 8, y: 18, w: 4, h: 5 },
     { id: 'jpt', x: 0, y: 23, w: 4, h: 5 },
     { id: 'rpm', x: 4, y: 23, w: 8, h: 5 },
+    { id: 'gpus', x: 0, y: 28, w: 12, h: 4 },
+    { id: 'cpu', x: 0, y: 32, w: 12, h: 6 },
+    { id: 'mem', x: 0, y: 38, w: 12, h: 4 },
   ]
+  // Widgets each layout version added. A saved layout from before gets them at the bottom, once.
+  const ADDED: [number, string[]][] = [[6, ['gpus', 'cpu', 'mem']]]
 
   let items = $state<Item[]>([])
   // Positions as gridstack reports them. Kept outside Svelte's state so that
@@ -202,7 +214,7 @@
   function save() {
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
-      const layout = { v: 5, items: items.map((it) => pos.get(it.id) ?? it), opts }
+      const layout = { v: 6, items: items.map((it) => pos.get(it.id) ?? it), opts }
       fetch('/notus/api/settings/dashboard_layout', { method: 'PUT', body: JSON.stringify(layout) })
     }, 600)
   }
@@ -241,6 +253,16 @@
           items = items.map((it) => (it === jpt ? { ...it, x: 0, w: 12 } : it))
           save()
         }
+      }
+      for (const [v, ids] of ADDED) {
+        if (!saved?.items || (saved.v ?? 1) >= v) continue
+        for (const id of ids) {
+          if (items.some((it) => it.id === id)) continue
+          const d = DEFAULT.find((it) => it.id === id)!
+          const bottom = Math.max(0, ...items.map((it) => it.y + it.h))
+          items = [...items, { ...d, x: 0, y: bottom }]
+        }
+        save()
       }
       await tick()
       initGrid()
@@ -543,6 +565,17 @@
             <RequestsPerBucket {data} />
           {:else if it.id === 'power'}
             <PowerChart {data} />
+          {:else if it.id === 'gpus'}
+            <GpuTable {data} />
+          {:else if it.id === 'cpu' || it.id === 'mem'}
+            {@const hosts = hostsOf(data)}
+            <div class="flex h-full flex-col gap-2">
+              {#each hosts as h (h.prefix)}
+                <div class="min-h-0 flex-1">
+                  {#if it.id === 'cpu'}<CpuChart {data} host={h} named={hosts.length > 1} />{:else}<MemoryChart {data} host={h} named={hosts.length > 1} />{/if}
+                </div>
+              {/each}
+            </div>
           {/if}
         </div>
       </div>

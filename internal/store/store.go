@@ -170,6 +170,14 @@ var migrations = []string{
 	// the same expression as the index.
 	`ALTER TABLE requests ADD COLUMN model_id TEXT;
 	CREATE INDEX requests_served ON requests(COALESCE(model_id, model));`,
+	// Readings from llama-swap's performance monitor. See store.Sample.
+	`ALTER TABLE samples ADD COLUMN fan REAL;
+	ALTER TABLE samples ADD COLUMN mem_temp_c REAL;
+	ALTER TABLE samples ADD COLUMN mem_used REAL;
+	ALTER TABLE samples ADD COLUMN mem_free REAL;
+	ALTER TABLE samples ADD COLUMN mem_total REAL;
+	ALTER TABLE samples ADD COLUMN swap_used REAL;
+	ALTER TABLE samples ADD COLUMN swap_total REAL;`,
 }
 
 func Open(path string) (*Store, error) {

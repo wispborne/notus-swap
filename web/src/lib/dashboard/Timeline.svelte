@@ -5,7 +5,7 @@
   import { marksKey, modelShape } from '../modelColors.svelte'
   import { modelLabel, modelTitle } from '../modelNames.svelte'
   import { base, C, cardColors, dots, line, xAxis, yAxis, type Window } from './charts'
-  import { align, type DashboardData } from './data'
+  import { align, filled, type DashboardData } from './data'
   import { splitShared } from './shortNames'
   import UChart from './UChart.svelte'
 
@@ -159,20 +159,43 @@
     return [a.xs, ...d] as uPlot.AlignedData
   })
 
-  const perCard = (field: 'busy' | 'vram_used' | 'temp_c', scale = 1) =>
-    [a.xs, ...cards.map((c) => a.values(c.source, field).map((v) => (v == null ? null : v * scale)))] as uPlot.AlignedData
-  const cardSeries = (color: string, fill: boolean) =>
-    cards.map((c, i) => line(cardLabel(i), i === 0 ? color : cardColors[(i + 1) % cardColors.length], fill && i === 0))
+  // Fan speed and VRAM temperature come from llama-swap every few seconds, so their gaps are filled.
+  const slow = new Set(['fan', 'mem_temp_c'])
+  const cardValues = (source: string, field: 'busy' | 'vram_used' | 'temp_c' | 'fan' | 'mem_temp_c') =>
+    slow.has(field) ? filled(a.xs, a.values(source, field), data.bucket_s) : a.values(source, field)
+  const perCard = (field: 'busy' | 'vram_used' | 'temp_c' | 'fan', scale = 1) =>
+    [a.xs, ...cards.map((c) => cardValues(c.source, field).map((v) => (v == null ? null : v * scale)))] as uPlot.AlignedData
+  const cardSeries = (color: string, fill: boolean, extra: Partial<uPlot.Series> = {}, suffix = '') =>
+    cards.map((c, i) => line(cardLabel(i) + suffix, i === 0 ? color : cardColors[(i + 1) % cardColors.length], fill && i === 0, extra))
+  const anyOf = (field: 'fan' | 'mem_temp_c') => cards.some((c) => a.values(c.source, field).some((v) => v != null))
+  const hasFan = $derived(anyOf('fan'))
+  const hasMemTemp = $derived(anyOf('mem_temp_c'))
 
   const vramMax = $derived(Math.max(1, ...cards.map((c) => Math.max(...a.values(c.source, 'vram_total').map((v) => v ?? 0)))) / 1024 ** 3)
   const utilOpts = $derived.by(() => (void cardKey, untrack(() => strip(cardSeries(C.util, true), (v) => `${Math.round(v)}`, false, [0, 100]))))
   // A function, so the top follows the cards' VRAM without rebuilding the chart.
   const vramTop = (): [number, number] => [0, Math.ceil(vramMax)]
   const vramOpts = $derived.by(() => (void cardKey, untrack(() => strip(cardSeries(C.vram, true), (v) => v.toFixed(0), false, vramTop))))
-  const tempOpts = $derived.by(() => (void cardKey, untrack(() => strip(cardSeries(C.temp, false), (v) => `${Math.round(v)}`, false, [0, 110]))))
+  // VRAM temperature, when llama-swap reads it, is dashed under each card's hotspot line.
+  const tempOpts = $derived.by(() => {
+    void cardKey, hasMemTemp
+    return untrack(() =>
+      strip(
+        [...cardSeries(C.temp, false), ...(hasMemTemp ? cardSeries(C.temp, false, { width: 1, dash: [3, 2] }, ' VRAM') : [])],
+        (v) => `${Math.round(v)}`,
+        false,
+        [0, 110],
+      ),
+    )
+  })
+  const fanOpts = $derived.by(() => (void cardKey, untrack(() => strip(cardSeries(C.fan, false), (v) => `${Math.round(v)}`, false, [0, 100]))))
   const utilData = $derived(perCard('busy'))
   const vramData = $derived(perCard('vram_used', 1 / 1024 ** 3))
-  const tempData = $derived(perCard('temp_c'))
+  const tempData = $derived.by<uPlot.AlignedData>(() => {
+    const d = perCard('temp_c')
+    return hasMemTemp ? ([...d, ...cards.map((c) => cardValues(c.source, 'mem_temp_c'))] as uPlot.AlignedData) : d
+  })
+  const fanData = $derived(perCard('fan'))
 
   // Generation speed: one dot per finished request, one series per model.
   const speedPoints = $derived(data.requests.filter((r) => r.predicted_per_second && r.finished_at))
@@ -199,6 +222,7 @@
       if (d < best) (best = d), (i = j)
     })
     const v = (src: string, f: 'watts' | 'busy' | 'vram_used' | 'temp_c') => a.values(src, f)[i]
+    const slowV = (src: string, f: 'fan' | 'mem_temp_c') => cardValues(src, f)[i]
     const ms = t * 1000
     const active = data.requests.filter((r) => r.started_at <= ms && (r.finished_at ?? data.to) >= ms)
     const parts = [when(ms)]
@@ -209,7 +233,13 @@
     for (const c of cards) {
       const name = cards.length > 1 ? `${c.card} ` : ''
       const busy = v(c.source, 'busy'), vram = v(c.source, 'vram_used'), temp = v(c.source, 'temp_c')
-      const bits = [busy != null ? `${Math.round(busy)}%` : '', vram != null ? `${(vram / 1024 ** 3).toFixed(1)} GB` : '', temp != null ? `${Math.round(temp)} °C` : '']
+      const memTemp = slowV(c.source, 'mem_temp_c'), fan = slowV(c.source, 'fan')
+      const bits = [
+        busy != null ? `${Math.round(busy)}%` : '',
+        vram != null ? `${(vram / 1024 ** 3).toFixed(1)} GB` : '',
+        temp != null ? `${Math.round(temp)}${memTemp != null ? `/${Math.round(memTemp)}` : ''} °C` : '',
+        fan != null ? `fan ${Math.round(fan)}%` : '',
+      ]
       parts.push(name + bits.filter(Boolean).join(' '))
     }
     parts.push(active.length ? `active: ${active.map((r) => `#${r.id} ${modelLabel(r.model)}`).join(', ')}` : 'idle')
@@ -239,7 +269,10 @@
   </div>
   <div class="relative min-h-[40px] flex-1"><span class={label}>GPU utilisation (%)</span><UChart options={utilOpts} data={utilData} {onCursor} /></div>
   <div class="relative min-h-[40px] flex-1"><span class={label}>VRAM (GB)</span><UChart options={vramOpts} data={vramData} {onCursor} /></div>
-  <div class="relative min-h-[40px] flex-1"><span class={label}>Temperature (°C)</span><UChart options={tempOpts} data={tempData} {onCursor} /></div>
+  <div class="relative min-h-[40px] flex-1">
+    <span class={label}>Temperature (°C){hasMemTemp ? ' · dashed: VRAM' : ''}</span><UChart options={tempOpts} data={tempData} {onCursor} />
+  </div>
+  {#if hasFan}<div class="relative min-h-[40px] flex-1"><span class={label}>Fan (%)</span><UChart options={fanOpts} data={fanData} {onCursor} /></div>{/if}
   <div class="relative min-h-[60px] flex-[1.3]">
     <span class={label}>Generation speed (tok/s), one dot per request</span>
     <UChart options={speedOpts} data={speedData} {onCursor} />

@@ -270,6 +270,8 @@ func run(log *slog.Logger, logs *logbuf.Buffer, listen, upstream, dbPath string,
 	}
 	hub.ModelID = monitor.LookupID
 	go monitor.Run(ctx, 2*time.Second)
+	perf := &metrics.PerfPoller{Store: st, Fetch: monitor.FetchPerf, GPUs: func() []gpu.Reading { return rec.Latest().GPUs }, Log: log}
+	go perf.Run(ctx)
 	go fillModelIDs(ctx, log, st, monitor)
 
 	servers, err := peers.Open(ctx, st, log)
@@ -281,7 +283,7 @@ func run(log *slog.Logger, logs *logbuf.Buffer, listen, upstream, dbPath string,
 	pruneNow := make(chan struct{}, 1)
 	plan := restart.New(hub.Idle)
 	a := &api.API{
-		Store: st, Hub: hub, LlamaSwap: monitor, Metrics: rec, Config: cfg,
+		Store: st, Hub: hub, LlamaSwap: monitor, Metrics: rec, Perf: perf, Config: cfg,
 		ConfigHeld: &llamaconfig.Held{Editor: cfg, Wait: &idlewait.Waiter{Idle: hub.Idle}, Log: log}, Upstream: up, Log: log, Version: version,
 		Updater: updater, LlamaUpdates: llamaUpdates, Logs: logs, Restart: plan, RetentionDefault: keep, AutoLoad: loader,
 		LlamaSwapService: svc, SelfRestart: selfRestart(), ReadOnly: ro, Flags: flags, Peers: servers,

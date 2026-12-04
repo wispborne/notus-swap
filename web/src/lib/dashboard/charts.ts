@@ -22,6 +22,8 @@ export const C = {
   vram: '#b69cff',
   ram: '#40d7a3',
   temp: '#ff7a9a',
+  // Fan speed is a side reading, so it gets the same light grey as the system estimate.
+  fan: '#c9ced6',
   get primary() {
     return cssColor('primary')
   },

@@ -31,7 +31,7 @@ Other clients take the same address as an HTTP (Streamable HTTP) server. It need
 | `model_stats` | Every configured model with its state, totals, speeds and capabilities. |
 | `model_events` | One model's loads and unloads. |
 | `model_speeds` | One model's speeds on each llama.cpp build and launch command. |
-| `hardware_history` | Average, lowest and highest watts, temperature, VRAM and use for each source over a range, and the energy used. `points` adds a series. |
+| `hardware_history` | Average, lowest and highest watts, temperature, VRAM, use, fan speed, RAM and swap for each source over a range, and the energy used. `points` adds a series. |
 | `query_sql` | Read-only SQL, at most 1,000 rows. Only offered when the SQL API is on (see below). |
 
 The MCP tools leave out hidden models while the Settings page hides them, unlike the JSON endpoints. `query_sql` can't filter them. The tools can't change anything.
@@ -167,7 +167,9 @@ curl -s --compressed 'http://llm.example.com/notus/api/dashboard?range=24h'
 
 `range` is `15m`, `1h`, `6h`, `24h`, `7d`, `30d` or `all`. `from` and `to` (unix ms) replace it with an exact span. Buckets sit on whole multiples of `bucket_s`, so two servers asked for the same span return matching buckets. The answer is gzipped when the client accepts it.
 
-- `series`: GPU and CPU samples, averaged into about 600 buckets of `bucket_s` seconds. Each point has `t` (unix **seconds**), `source`, `watts`, `temp_c`, `vram_used`, `vram_total` and `busy`. Sources are `gpu:<pci>` (one card), `igpu:<pci>` (built-in graphics), `gpus` (all dedicated cards added up), `cpu`, and `system` (an estimate of the whole machine at the wall).
+- `series`: hardware samples, averaged into about 600 buckets of `bucket_s` seconds. Each point has `t` (unix **seconds**), `source` and `kind`, and only the readings its source reported: `watts`, `temp_c`, `vram_used`, `vram_total`, `busy`, `fan` (percent), `mem_temp_c` (VRAM temperature), `mem_used`, `mem_free`, `mem_total`, `swap_used` and `swap_total` (bytes). Sources are `gpu:<pci>` (one card), `igpu:<pci>` (built-in graphics), `gpus` (all dedicated cards added up), `cpu` (CPU power), `system` (an estimate of the whole machine at the wall), `core:<n>` (one CPU core's `busy`) and `ram` (RAM and swap).
+  - `core:<n>`, `ram`, and a card's `fan` and `mem_temp_c` are copied from llama-swap's own performance monitor (llama-swap v278 or later). It reads every 5 s or more, so these are missing from some buckets. It reads GPUs only while a model is loaded, unless its config sets `performance.disableIdlePause`.
+- `perf_problem`: why there are no `core:` and `ram` readings, when llama-swap answers but can't give them. Left out otherwise.
 - `cards`: the name of each `gpu:` and `igpu:` source.
 - `requests`: every request in the range, with timing, token, speed and energy fields only.
 - `model_events`: model loads and unloads in the range.

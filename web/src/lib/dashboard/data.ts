@@ -8,16 +8,33 @@ import { api } from '../serverPath'
 export type Range = '15m' | '1h' | '6h' | '24h' | '7d' | '30d' | 'all'
 export const RANGES: Range[] = ['15m', '1h', '6h', '24h', '7d', '30d', 'all']
 
+/**
+ * One source's readings for one bucket. A field the source didn't report is
+ * left out. "core:<n>" (one CPU core's busy %) and "ram" (RAM and swap) come
+ * from llama-swap's performance monitor, and so do a GPU's fan and mem_temp_c.
+ * llama-swap reads every few seconds, so those fill only some buckets: see
+ * `filled`.
+ */
 export interface Point {
   t: number // unix seconds
   source: string
-  kind: 'gpu' | 'igpu' | 'gpus' | 'cpu' | 'system'
-  watts: number | null
-  temp_c: number | null
-  vram_used: number | null
-  vram_total: number | null
-  busy: number | null
+  kind: 'gpu' | 'igpu' | 'gpus' | 'cpu' | 'system' | 'core' | 'ram'
+  watts?: number | null
+  temp_c?: number | null
+  vram_used?: number | null
+  vram_total?: number | null
+  busy?: number | null
+  fan?: number | null // percent of top speed
+  mem_temp_c?: number | null // VRAM temperature
+  mem_used?: number | null // RAM in bytes
+  mem_free?: number | null
+  mem_total?: number | null
+  swap_used?: number | null
+  swap_total?: number | null
 }
+
+/** A field of Point that holds a reading. */
+export type Field = Exclude<keyof Point, 't' | 'source' | 'kind'>
 
 export interface ModelEvent {
   at: number
@@ -50,7 +67,23 @@ export interface DashboardData {
     range_gpu_wh: number | null
     range_system_wh: number | null
   }
+  /** Why llama-swap gives no CPU and RAM readings, such as a version too old to have them. */
+  perf_problem?: string
+  /**
+   * Set by mergeDashboards: each server's prefix for its sources ('' for this
+   * one, else "<id>/"), name and perf_problem, for widgets that show one block per server.
+   */
+  hosts?: Host[]
 }
+
+export interface Host {
+  prefix: string
+  name: string
+  problem?: string
+}
+
+/** The servers in the data, for widgets that show one block per server. Without other servers, one with no name. */
+export const hostsOf = (d: DashboardData): Host[] => d.hosts ?? [{ prefix: '', name: '', problem: d.perf_problem }]
 
 /**
  * The data with each request's model given by its ID, so a request sent to
@@ -178,11 +211,11 @@ export function mergeDashboards(home: DashboardData, homeName: string, others: P
     const key = `${p.source}|${p.t}`
     const s = summed.get(key)
     if (!s) return summed.set(key, { ...p })
-    s.watts = plus(s.watts, p.watts)
-    s.vram_used = plus(s.vram_used, p.vram_used)
-    s.vram_total = plus(s.vram_total, p.vram_total)
-    s.temp_c = most(s.temp_c, p.temp_c)
-    s.busy = most(s.busy, p.busy)
+    s.watts = plus(s.watts ?? null, p.watts ?? null)
+    s.vram_used = plus(s.vram_used ?? null, p.vram_used ?? null)
+    s.vram_total = plus(s.vram_total ?? null, p.vram_total ?? null)
+    s.temp_c = most(s.temp_c ?? null, p.temp_c ?? null)
+    s.busy = most(s.busy ?? null, p.busy ?? null)
   }
   home.series.forEach(add)
   for (const o of others) for (const p of o.data.series) add(totals.has(p.kind) ? p : { ...p, source: `${o.server}/${p.source}` })
@@ -203,6 +236,10 @@ export function mergeDashboards(home: DashboardData, homeName: string, others: P
     ),
     model_events: [...home.model_events, ...others.flatMap((o) => o.data.model_events.map((e) => ({ ...e, model: qualify(o.server, e.model) })))].sort((a, b) => a.at - b.at),
     energy,
+    hosts: [
+      { prefix: '', name: homeName, problem: home.perf_problem },
+      ...others.map((o) => ({ prefix: `${o.server}/`, name: o.name, problem: o.data.perf_problem })),
+    ],
   }
 }
 
@@ -211,7 +248,7 @@ export interface Aligned {
   xs: number[]
   bySource: Map<string, Point[]>
   /** Values for a source and field, null where that source has no bucket. */
-  values(source: string, field: keyof Point): (number | null)[]
+  values(source: string, field: Field): (number | null)[]
 }
 
 export function align(points: Point[]): Aligned {
@@ -234,12 +271,39 @@ export function align(points: Point[]): Aligned {
       let out = cache.get(key)
       if (!out) {
         out = new Array(xs.length).fill(null)
-        for (const p of bySource.get(source) ?? []) out[index.get(p.t)!] = p[field] as number | null
+        for (const p of bySource.get(source) ?? []) out[index.get(p.t)!] = p[field] ?? null
         cache.set(key, out)
       }
       return out
     },
   }
+}
+
+/**
+ * Values with each gap filled by the value before it, for readings that come
+ * less often than the buckets, such as llama-swap's every 5 s or more. A gap
+ * longer than three of the source's usual steps stays empty, because the
+ * readings stopped there.
+ */
+export function filled(xs: number[], values: (number | null)[], bucket: number): (number | null)[] {
+  const at: number[] = []
+  for (let i = 0; i < xs.length; i++) if (values[i] != null) at.push(xs[i])
+  const steps = at.slice(1).map((x, i) => x - at[i])
+  const limit = 3 * Math.max(bucket, median(steps) ?? bucket) + 0.5
+  const out = values.slice()
+  let last: number | null = null
+  let lastX = -Infinity
+  for (let i = 0; i < xs.length; i++) {
+    if (values[i] != null) (last = values[i]), (lastX = xs[i])
+    else if (last != null && xs[i] - lastX <= limit) out[i] = last
+  }
+  return out
+}
+
+/** The last value that isn't null, or null. */
+export const latest = (values: (number | null)[]) => {
+  for (let i = values.length - 1; i >= 0; i--) if (values[i] != null) return values[i]
+  return null
 }
 
 export function median(values: number[]) {
