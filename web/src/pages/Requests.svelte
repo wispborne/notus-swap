@@ -181,6 +181,7 @@
     cursors = next
     limit = Math.max(PAGE, rows.filter((r) => r.state !== 'in_flight').length)
     loading = false
+    for (const s of ask) fixStale(s)
   }
 
   // Live requests are added at the top, so a page left open for days kept
@@ -235,22 +236,93 @@
     return true
   }
 
+  // Rows being read again, by key. The value is true when the row changed
+  // again during the read, so it is read once more after.
+  const refreshing = new Map<string, boolean>()
+
+  /** Reads one listed row again from its server. */
+  async function refreshRow(server: string, id: number) {
+    const key = rk({ server, id })
+    if (!rows.some((x) => rk(x) === key)) return
+    if (refreshing.has(key)) {
+      refreshing.set(key, true)
+      return
+    }
+    refreshing.set(key, false)
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { request, response_raw, response, truncated, live: _, chunks, issue_details, ...done } = await getRequestSummary(id, server)
+      rows = rows.map((x) => (rk(x) === key ? { ...done, server } : x)).filter((x) => rk(x) === open || matches(x))
+    } catch {
+      // The row keeps what it had.
+    } finally {
+      const again = refreshing.get(key)
+      refreshing.delete(key)
+      if (again) void refreshRow(server, id)
+    }
+  }
+
+  // A row listed as in flight that the live feed doesn't have has finished,
+  // and its "finish" event was missed: it came while the list was loading, or
+  // while the tab was in the background. Those rows are read again.
+  function fixStale(server: string) {
+    if (!live.synced.has(server)) return
+    const flights = live.of(server)
+    for (const r of rows)
+      if ((r.server ?? '') === server && r.state === 'in_flight' && !flights?.has(r.id) && !refreshing.has(rk(r))) void refreshRow(server, r.id)
+  }
+
+  // After the live feed reconnects, requests that started and finished while
+  // it was down are missing. The newest page is read again and merged in.
+  async function catchUp(server: string) {
+    if (!targets.includes(server)) return
+    const seq = loadSeq
+    let res
+    try {
+      res = await listRequests(filter, undefined, PAGE, server)
+    } catch {
+      return
+    }
+    // A full load started meanwhile and brings newer rows itself.
+    if (seq !== loadSeq) return
+    const fresh = res.requests.map((r) => ({ ...r, server }))
+    const held = rows.filter((r) => (r.server ?? '') === server && r.state !== 'in_flight')
+    const newest = Math.max(-Infinity, ...held.map((r) => r.started_at))
+    if (fresh.length === PAGE && held.length && fresh.at(-1)!.started_at > newest) {
+      // More than a page came in while away, which would leave a gap.
+      void load(true)
+      return
+    }
+    const byKey = new Map(fresh.map((r) => [rk(r), r]))
+    const old = new Set(rows.map(rk))
+    const merged = [...rows.map((r) => byKey.get(rk(r)) ?? r), ...fresh.filter((r) => !old.has(rk(r)))]
+    rows = trim(merged.sort(byNewest))
+    if (res.models) addModels(server, res.models)
+  }
+
   onMount(() => {
     live.connect()
+    // Servers whose feed was already open when this page loaded its list, or
+    // has said "hello" since. A later "hello" is a reconnect.
+    const helloed = new Set<string>(live.synced)
     const stop = live.onAll(async (e) => {
       if (e.type === 'peer_down') return
       const server = e.server ?? ''
-      if (e.type === 'start') {
+      if (e.type === 'hello') {
+        // Requests in flight that the list lacks, such as one that started
+        // while the feed was down.
+        const add = e.in_flight.map((f) => ({ ...summaryFromStart(f.start), server })).filter((r) => matches(r) && !rows.some((x) => rk(x) === rk(r)))
+        if (add.length) rows = trim([...add, ...rows].sort(byNewest))
+        if (helloed.has(server)) await catchUp(server)
+        helloed.add(server)
+        fixStale(server)
+      } else if (e.type === 'start') {
         const r = { ...summaryFromStart(e.start), server }
         if (matches(r) && !rows.some((x) => rk(x) === rk(r))) rows = trim([r, ...rows])
         const id = modelView(server).id(servedModel(r))
         if (id && !models.some((m) => m.id === id && m.servers.includes(server))) addModels(server, [id])
       } else if (e.type === 'finish' || e.type === 'settled') {
-        const key = rk({ server, id: e.id })
-        if (!rows.some((x) => rk(x) === key)) return
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { request, response_raw, response, truncated, live: _, chunks, issue_details, ...done } = await getRequestSummary(e.id, server)
-        rows = rows.map((x) => (rk(x) === key ? { ...done, server } : x)).filter((x) => rk(x) === open || matches(x))
+        await refreshRow(server, e.id)
       }
     })
     const tick = setInterval(() => (now = Date.now()), 1000)

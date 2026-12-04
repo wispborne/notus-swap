@@ -1,7 +1,7 @@
 // One shared connection to /notus/api/live. It keeps the output of every
 // request in flight, so any page can show it, and passes each event on to
 // listeners.
-import { SvelteMap } from 'svelte/reactivity'
+import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import type { LiveEvent, Progress, Start } from './api'
 
 export interface LiveOutput {
@@ -68,19 +68,85 @@ class Live {
   /** Other servers' requests in flight: by server ID, then by request ID. */
   peers = new SvelteMap<string, SvelteMap<number, LiveOutput>>()
   connected = $state(false)
+  /**
+   * Servers whose requests in flight are known on the current connection:
+   * their "hello" has arrived. '' is this server.
+   */
+  synced = new SvelteSet<string>()
   private listeners = new Set<(e: LiveEvent) => void>()
   private allListeners = new Set<(e: FeedEvent) => void>()
   private source?: EventSource
+  /** When anything last arrived on the feed, pings included. */
+  private heardAt = 0
+  /** Connections in a row that failed before their "hello". */
+  private failures = 0
+  /** The next try, while waiting after a failure. */
+  private retry?: ReturnType<typeof setTimeout>
 
   connect() {
     if (this.source) return
+    this.open()
+    // A tab in the background can be frozen, and a phone drops its
+    // connections while asleep. The connection can then look open while
+    // nothing arrives, so a silence or a return to the tab checks it.
+    setInterval(() => this.check(false), 5_000)
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && this.check(true))
+    window.addEventListener('pageshow', (e) => (e.persisted ? this.reopen() : this.check(true)))
+    window.addEventListener('online', () => this.check(true))
+    document.addEventListener('resume', () => this.check(true))
+  }
+
+  private open() {
+    clearTimeout(this.retry)
+    this.retry = undefined
     // all=1 adds the other servers in the Servers list (internal/peers).
     const es = new EventSource('/notus/api/live?all=1')
     this.source = es
-    es.onopen = () => (this.connected = true)
-    // EventSource reconnects by itself; a fresh "hello" then resets the state.
-    es.onerror = () => (this.connected = false)
-    es.onmessage = (m) => this.handle(JSON.parse(m.data) as FeedEvent)
+    this.heardAt = Date.now()
+    es.onopen = () => {
+      this.connected = true
+      this.heardAt = Date.now()
+    }
+    // EventSource retries by itself at a fixed pace, and gives up for good
+    // after an error answer, such as a 502 while notus-swap restarts. So it
+    // is closed here and tried again after a wait that doubles with each
+    // failure: 1 s, 2 s, 4 s, and so on up to 30 s.
+    es.onerror = () => {
+      if (es !== this.source) return
+      es.close()
+      this.connected = false
+      this.synced.clear()
+      this.retry = setTimeout(() => this.open(), Math.min(1_000 * 2 ** this.failures, 30_000))
+      this.failures++
+    }
+    es.onmessage = (m) => {
+      this.heardAt = Date.now()
+      const e = JSON.parse(m.data) as FeedEvent
+      // This server's "hello" shows the connection works.
+      if (e.type === 'hello' && !e.server) this.failures = 0
+      this.handle(e)
+    }
+    // The server sends a ping every 20 seconds.
+    es.addEventListener('ping', () => (this.heardAt = Date.now()))
+  }
+
+  /** Closes the connection and opens a new one, which starts with a fresh "hello". */
+  private reopen() {
+    this.source?.close()
+    this.connected = false
+    this.synced.clear()
+    this.open()
+  }
+
+  /** `now` is true when the user just came back, so a waiting retry runs at once. */
+  private check(now: boolean) {
+    if (this.retry) {
+      if (now) this.open()
+      return
+    }
+    const es = this.source
+    // A connection still being made has its own time limits.
+    if (es?.readyState === EventSource.OPEN && Date.now() - this.heardAt > 45_000) this.reopen()
   }
 
   /** A server's requests in flight. '' is this server. */
@@ -115,14 +181,20 @@ class Live {
   private handle(e: FeedEvent) {
     if (e.type === 'peer_down') {
       this.peers.delete(e.server)
+      this.synced.delete(e.server)
     } else if (e.server) {
       let flights = this.peers.get(e.server)
       if (!flights) this.peers.set(e.server, (flights = new SvelteMap()))
       apply(flights, e)
+      if (e.type === 'hello') this.synced.add(e.server)
     } else {
       // A fresh hello from this server means the feed started again, and
       // the other servers send their own hellos after it.
-      if (e.type === 'hello') this.peers.clear()
+      if (e.type === 'hello') {
+        this.peers.clear()
+        this.synced.clear()
+        this.synced.add('')
+      }
       apply(this.flights, e)
       for (const fn of this.listeners) fn(e)
     }

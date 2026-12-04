@@ -81,7 +81,7 @@ func newFakePeer(t *testing.T, id string) *fakePeer {
 			case <-r.Context().Done():
 				return
 			case e := <-f.live:
-				fmt.Fprintf(w, ": ping\n\ndata: %s\n\n", e)
+				fmt.Fprintf(w, "event: ping\ndata: ping\n\ndata: %s\n\n", e)
 				w.(http.Flusher).Flush()
 			}
 		}

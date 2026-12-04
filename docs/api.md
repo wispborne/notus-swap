@@ -139,7 +139,7 @@ A server-sent event stream that never ends on its own. Each event is one `data:`
 | `finish` | A request ended. Fetch `/notus/api/requests/{id}?summary=1` for its final numbers. |
 | `settled` | A finished request's energy and wait times were worked out again. Fetch it again for the new numbers. |
 
-A comment line (`: ping`) is sent every 20 seconds to keep the connection open. If the stream ends, connect again; the new `hello` holds everything still in flight.
+An event named `ping` (`event: ping`, with `data: ping`) is sent every 20 seconds. It is not JSON, and an `EventSource` passes it only to a `ping` listener, not to `onmessage`. A stream silent for longer than that has stopped, even if it still looks open. If the stream ends or goes silent, connect again; the new `hello` holds everything still in flight. Requests that finished while you were away get no `finish` event, so check any you still think are in flight.
 
 With `?all=1`, the stream also carries the live feed of every other server in the Servers list (see "Other servers" below). Their events have a `server` field with the server's ID, and IDs in them are that server's own. A server's own events have no `server` field. When another server stops answering, a `peer_down` event names it: forget its requests in flight. When it answers again, its own `hello` lists them again.
 

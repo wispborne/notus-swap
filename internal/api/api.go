@@ -445,7 +445,10 @@ func (a *API) live(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-ping.C:
-			if _, err := w.Write([]byte(": ping\n\n")); err != nil || rc.Flush() != nil {
+			// A named event, so the browser can see it and tell a quiet feed
+			// from a dead one. Browsers drop events with no data. The data
+			// isn't a JSON object, so peers.Follow skips it.
+			if _, err := w.Write([]byte("event: ping\ndata: ping\n\n")); err != nil || rc.Flush() != nil {
 				return
 			}
 		}
