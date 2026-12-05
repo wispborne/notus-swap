@@ -7,13 +7,15 @@
   // speed, each with a small chart of the range. Fan speed and VRAM
   // temperature come from llama-swap, which reads GPUs only while a model is
   // loaded.
-  let { data }: { data: DashboardData } = $props()
+  // `columns` lists the columns shown, in order; `igpu` shows built-in graphics. `byName` puts
+  // the card's name first and its card number under it; a card without a name shows its number.
+  let { data, columns, igpu, byName = true }: { data: DashboardData; columns: string[]; igpu: boolean; byName?: boolean } = $props()
 
   const a = $derived(align(data.series))
   const GB = 1024 ** 3
   const series = (source: string, f: Field) => filled(a.xs, a.values(source, f), data.bucket_s)
   const rows = $derived(
-    data.cards.map((c) => {
+    data.cards.filter((c) => igpu || !c.integrated).map((c) => {
       const s = (f: Field) => series(c.source, f)
       const r = { busy: s('busy'), vram: s('vram_used'), watts: s('watts'), temp: s('temp_c'), memTemp: s('mem_temp_c'), fan: s('fan') }
       const total = latest(a.values(c.source, 'vram_total'))
@@ -46,14 +48,15 @@
     return d
   }
 
-  type Col = { title: string; color: string; tip?: string }
+  type Col = { key: string; title: string; color: string; tip?: string }
   const COLS: Col[] = [
-    { title: 'Utilisation %', color: C.util },
-    { title: 'VRAM', color: C.vram },
-    { title: 'Power W', color: C.power },
-    { title: 'Temp °C', color: C.temp, tip: 'Hotspot, then VRAM when the card reports it' },
-    { title: 'Fan %', color: C.fan },
+    { key: 'busy', title: 'Utilisation %', color: C.util },
+    { key: 'vram', title: 'VRAM', color: C.vram },
+    { key: 'watts', title: 'Power W', color: C.power },
+    { key: 'temp', title: 'Temp °C', color: C.temp, tip: 'Hotspot, then VRAM when the card reports it' },
+    { key: 'fan', title: 'Fan %', color: C.fan },
   ]
+  const cols = $derived(COLS.filter((c) => columns.includes(c.key)))
   // The value now: the newest bucket. A reading that stopped, such as the
   // fan while no model is loaded, shows "–" rather than its last value.
   const now = (v: (number | null)[]) => v[v.length - 1] ?? null
@@ -68,40 +71,44 @@
 {/snippet}
 
 <div class="h-full overflow-auto">
-  <div class="grid min-w-[560px] grid-cols-[minmax(110px,1.2fr)_repeat(5,minmax(70px,1fr))] gap-x-3 text-[11px]">
+  <div
+    class="grid gap-x-3 text-[11px]"
+    style="grid-template-columns: minmax(110px, 1.2fr) repeat({cols.length}, minmax(70px, 1fr)); min-width: {110 + cols.length * 82}px"
+  >
     <div></div>
-    {#each COLS as c}<div class="truncate pb-1 text-muted" title={c.tip}>{c.title}</div>{/each}
+    {#each cols as c}<div class="truncate pb-1 text-muted" title={c.tip}>{c.title}</div>{/each}
     {#each rows as r (r.card.source)}
+      {@const [main, sub] = byName && r.card.name ? [r.card.name, r.card.card] : [r.card.card, r.card.name ?? '']}
       <div class="min-w-0 border-t border-line py-1">
-        <div class="truncate font-semibold text-text" title={r.card.name}>{r.card.card}</div>
-        <div class="truncate text-dim" title={r.card.name}>{r.card.name ?? ''}{r.card.integrated ? ' (built-in)' : ''}</div>
+        <div class="truncate font-semibold text-text" title={r.card.name}>{main}</div>
+        <div class="truncate text-dim" title={r.card.name}>{sub}{r.card.integrated ? ' (built-in)' : ''}</div>
       </div>
-      <div class="min-w-0 border-t border-line py-1">
-        <div class="num"><span class="font-semibold text-text">{r0(now(r.busy))}</span></div>
-        {@render spark(r.busy, 100, COLS[0].color)}
-      </div>
-      <div class="min-w-0 border-t border-line py-1">
-        <div class="num">
-          <span class="font-semibold text-text">{now(r.vram) == null ? '–' : (now(r.vram)! / GB).toFixed(1)}</span>{#if r.vramTotal}<span class="text-muted"> / {Math.round(r.vramTotal / GB)} GB</span>{/if}
+      {#each cols as c (c.key)}
+        <div class="min-w-0 border-t border-line py-1">
+          {#if c.key === 'busy'}
+            <div class="num"><span class="font-semibold text-text">{r0(now(r.busy))}</span></div>
+            {@render spark(r.busy, 100, c.color)}
+          {:else if c.key === 'vram'}
+            <div class="num">
+              <span class="font-semibold text-text">{now(r.vram) == null ? '–' : (now(r.vram)! / GB).toFixed(1)}</span>{#if r.vramTotal}<span class="text-muted"> / {Math.round(r.vramTotal / GB)} GB</span>{/if}
+            </div>
+            {@render spark(r.vram, r.vramTotal || Math.max(1, ...r.vram.map((v) => v ?? 0)), c.color)}
+          {:else if c.key === 'watts'}
+            <div class="num"><span class="font-semibold text-text">{r0(now(r.watts))}</span></div>
+            {@render spark(r.watts, Math.max(1, ...r.watts.map((v) => v ?? 0)), c.color)}
+          {:else if c.key === 'temp'}
+            <div class="num">
+              <span class="font-semibold text-text">{r0(now(r.temp))}</span>{#if now(r.memTemp) != null}<span class="text-muted"> / {r0(now(r.memTemp))}</span>{/if}
+            </div>
+            {@render spark(r.temp, 110, c.color, r.memTemp.some((v) => v != null) ? r.memTemp : undefined)}
+          {:else if c.key === 'fan'}
+            <div class="num" title={now(r.fan) == null ? 'llama-swap reads fan speed only while a model is loaded.' : ''}>
+              <span class="font-semibold text-text">{r0(now(r.fan))}</span>
+            </div>
+            {@render spark(r.fan, 100, c.color)}
+          {/if}
         </div>
-        {@render spark(r.vram, r.vramTotal || Math.max(1, ...r.vram.map((v) => v ?? 0)), COLS[1].color)}
-      </div>
-      <div class="min-w-0 border-t border-line py-1">
-        <div class="num"><span class="font-semibold text-text">{r0(now(r.watts))}</span></div>
-        {@render spark(r.watts, Math.max(1, ...r.watts.map((v) => v ?? 0)), COLS[2].color)}
-      </div>
-      <div class="min-w-0 border-t border-line py-1">
-        <div class="num">
-          <span class="font-semibold text-text">{r0(now(r.temp))}</span>{#if now(r.memTemp) != null}<span class="text-muted"> / {r0(now(r.memTemp))}</span>{/if}
-        </div>
-        {@render spark(r.temp, 110, COLS[3].color, r.memTemp.some((v) => v != null) ? r.memTemp : undefined)}
-      </div>
-      <div class="min-w-0 border-t border-line py-1">
-        <div class="num" title={now(r.fan) == null ? 'llama-swap reads fan speed only while a model is loaded.' : ''}>
-          <span class="font-semibold text-text">{r0(now(r.fan))}</span>
-        </div>
-        {@render spark(r.fan, 100, COLS[4].color)}
-      </div>
+      {/each}
     {/each}
   </div>
 </div>

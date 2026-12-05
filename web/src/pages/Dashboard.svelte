@@ -51,7 +51,19 @@
   // is the dot's tooltip), or nothing.
   type LegendMode = 'names' | 'dots' | 'hidden'
   const LEGEND_MODES: Record<LegendMode, string> = { names: 'Names', dots: 'Dots only', hidden: 'Hidden' }
-  type Widget = { title: string; minW: number; minH: number; gpu?: { modes: GpuMode[]; def: GpuMode }; legend?: boolean }
+  // A setting with one answer, such as what a chart shows, and a list of things that can each be
+  // turned off, such as a table's columns.
+  type Choice = { key: string; title: string; options: Record<string, string>; def: string }
+  type Toggles = { title: string; options: Record<string, string> }
+  type Widget = {
+    title: string
+    minW: number
+    minH: number
+    gpu?: { modes: GpuMode[]; def: GpuMode }
+    legend?: boolean
+    choices?: Choice[]
+    toggles?: Toggles
+  }
   const WIDGETS: Record<string, Widget> = {
     g_power: { title: 'GPU power', minW: 2, minH: 3, gpu: { modes: ['highest', 'split', 'stacked', 'combined'], def: 'combined' } },
     g_vram: { title: 'VRAM', minW: 2, minH: 3, gpu: { modes: ['highest', 'split', 'stacked', 'combined'], def: 'split' } },
@@ -74,9 +86,31 @@
     jpt: { title: 'Energy per token (J/tok)', minW: 3, minH: 3, legend: true },
     rpm: { title: 'Requests', minW: 4, minH: 3 },
     power: { title: 'Power', minW: 4, minH: 3 },
-    gpus: { title: 'GPUs', minW: 6, minH: 3 },
-    cpu: { title: 'CPU', minW: 4, minH: 4 },
-    mem: { title: 'Memory', minW: 4, minH: 3 },
+    gpus: {
+      title: 'GPUs',
+      minW: 6,
+      minH: 3,
+      choices: [
+        { key: 'label', title: 'Main text', options: { name: 'Name', card: 'Card' }, def: 'name' },
+        { key: 'igpu', title: 'Built-in graphics', options: { show: 'Show', hide: 'Hide' }, def: 'show' },
+      ],
+      toggles: { title: 'Columns', options: { busy: 'Utilisation', vram: 'VRAM', watts: 'Power', temp: 'Temperature', fan: 'Fan' } },
+    },
+    cpu: {
+      title: 'CPU',
+      minW: 4,
+      minH: 4,
+      choices: [{ key: 'show', title: 'Show', options: { both: 'Lines and heatmap', heat: 'Heatmap only', lines: 'Lines only' }, def: 'both' }],
+    },
+    mem: {
+      title: 'Memory',
+      minW: 4,
+      minH: 3,
+      choices: [
+        { key: 'swap', title: 'Swap', options: { used: 'When used', always: 'Always', never: 'Never' }, def: 'used' },
+        { key: 'cache', title: 'Cache', options: { show: 'Show', hide: 'Hide' }, def: 'show' },
+      ],
+    },
   }
   const DEFAULT: Item[] = [
     { id: 'g_power', x: 0, y: 0, w: 2, h: 3 },
@@ -113,7 +147,7 @@
   let editing = $state(false)
   let adding = $state(false)
   // Each widget's own settings, keyed by widget ID and saved with the layout.
-  type WidgetOpts = { gpu?: GpuMode; legend?: LegendMode }
+  type WidgetOpts = { gpu?: GpuMode; legend?: LegendMode; pick?: Record<string, string>; hide?: string[] }
   let opts = $state<Record<string, WidgetOpts>>({})
   let settingsFor = $state<string | null>(null)
   const gpuMode = (id: string): GpuMode => {
@@ -130,6 +164,29 @@
   function setLegendMode(id: string, m: LegendMode) {
     opts = { ...opts, [id]: { ...opts[id], legend: m } }
     settingsFor = null
+    save()
+  }
+  // A widget's answer to one of its choices, or the default.
+  const pick = (id: string, key: string): string => {
+    const c = WIDGETS[id].choices?.find((c) => c.key === key)
+    const v = opts[id]?.pick?.[key]
+    return c && v && v in c.options ? v : (c?.def ?? '')
+  }
+  function setPick(id: string, key: string, v: string) {
+    opts = { ...opts, [id]: { ...opts[id], pick: { ...opts[id]?.pick, [key]: v } } }
+    settingsFor = null
+    save()
+  }
+  // What a widget shows of its toggles, in their order. The last one can't be turned off.
+  const shown = (id: string): string[] => {
+    const hide = opts[id]?.hide ?? []
+    return Object.keys(WIDGETS[id].toggles?.options ?? {}).filter((k) => !hide.includes(k))
+  }
+  function toggle(id: string, k: string) {
+    const hide = opts[id]?.hide ?? []
+    const next = hide.includes(k) ? hide.filter((h) => h !== k) : [...hide, k]
+    if (next.length >= Object.keys(WIDGETS[id].toggles?.options ?? {}).length) return
+    opts = { ...opts, [id]: { ...opts[id], hide: next } }
     save()
   }
 
@@ -467,7 +524,7 @@
           {#if editing}<span class="drag-handle cursor-grab text-dim select-none" title="Drag to move">⠿</span>{/if}
           <span class="truncate font-semibold text-text">{w.title}</span>
           <span class="flex-1"></span>
-          {#if editing && (w.gpu || w.legend)}
+          {#if editing && (w.gpu || w.legend || w.choices || w.toggles)}
             <button class="px-1 {settingsFor === it.id ? 'text-primary' : 'text-dim hover:text-text'}" title="Settings" onclick={() => (settingsFor = settingsFor === it.id ? null : it.id)}>⚙&#xFE0E;</button>
           {/if}
           {#if editing}<button class="px-1 text-dim hover:text-err" title="Remove" onclick={() => remove(it.id)}>✕</button>{/if}
@@ -490,6 +547,28 @@
                 <span class="w-3 text-primary">{legendMode(it.id) === m ? '✓' : ''}</span>{label}{#if m === 'dots'}<span class="text-dim">(default)</span>{/if}
               </button>
             {/each}
+          </div>
+        {/if}
+        {#if editing && (w.choices || w.toggles) && settingsFor === it.id}
+          <div class="absolute top-6 right-1 z-20 min-w-44 rounded-md border border-line bg-panel py-1 text-xs shadow-lg">
+            {#each w.choices ?? [] as c, i}
+              <div class="px-3 pb-1 text-dim {i ? 'mt-1 border-t border-line pt-1.5' : ''}">{c.title}</div>
+              {#each Object.entries(c.options) as [v, label]}
+                <button class="flex w-full items-center gap-2 px-3 py-1 text-left hover:bg-hover" onclick={() => setPick(it.id, c.key, v)}>
+                  <span class="w-3 text-primary">{pick(it.id, c.key) === v ? '✓' : ''}</span>{label}{#if v === c.def}<span class="text-dim">(default)</span>{/if}
+                </button>
+              {/each}
+            {/each}
+            {#if w.toggles}
+              {@const on = shown(it.id)}
+              <div class="px-3 pb-1 text-dim {w.choices ? 'mt-1 border-t border-line pt-1.5' : ''}">{w.toggles.title}</div>
+              {#each Object.entries(w.toggles.options) as [k, label]}
+                {@const last = on.length === 1 && on[0] === k}
+                <button class="flex w-full items-center gap-2 px-3 py-1 text-left {last ? 'cursor-default text-dim' : 'hover:bg-hover'}" title={last ? 'At least one must be shown' : ''} onclick={() => toggle(it.id, k)}>
+                  <span class="w-3 text-primary">{on.includes(k) ? '✓' : ''}</span>{label}
+                </button>
+              {/each}
+            {/if}
           </div>
         {/if}
         <div class="min-h-0 flex-1 px-2.5 pt-1 pb-2">
@@ -566,13 +645,13 @@
           {:else if it.id === 'power'}
             <PowerChart {data} />
           {:else if it.id === 'gpus'}
-            <GpuTable {data} />
+            <GpuTable {data} columns={shown('gpus')} igpu={pick('gpus', 'igpu') === 'show'} byName={pick('gpus', 'label') === 'name'} />
           {:else if it.id === 'cpu' || it.id === 'mem'}
             {@const hosts = hostsOf(data)}
             <div class="flex h-full flex-col gap-2">
               {#each hosts as h (h.prefix)}
                 <div class="min-h-0 flex-1">
-                  {#if it.id === 'cpu'}<CpuChart {data} host={h} named={hosts.length > 1} />{:else}<MemoryChart {data} host={h} named={hosts.length > 1} />{/if}
+                  {#if it.id === 'cpu'}<CpuChart {data} host={h} named={hosts.length > 1} show={pick('cpu', 'show') as 'both' | 'heat' | 'lines'} />{:else}<MemoryChart {data} host={h} named={hosts.length > 1} swap={pick('mem', 'swap') as 'used' | 'always' | 'never'} cache={pick('mem', 'cache') === 'show'} />{/if}
                 </div>
               {/each}
             </div>

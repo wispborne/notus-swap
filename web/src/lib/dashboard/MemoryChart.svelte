@@ -8,7 +8,14 @@
 
   // One server's RAM, from llama-swap's readings: memory programs use, the
   // cache under it, what's free, and swap in use.
-  let { data, host, named }: { data: DashboardData; host: Host; named: boolean } = $props()
+  // `swap` shows swap when any is used, always, or never. `cache` shows the cache band.
+  let {
+    data,
+    host,
+    named,
+    swap = 'used',
+    cache = true,
+  }: { data: DashboardData; host: Host; named: boolean; swap?: 'used' | 'always' | 'never'; cache?: boolean } = $props()
 
   const win: Window = { from: 0, to: 0 }
   $effect.pre(() => {
@@ -36,13 +43,13 @@
   // the total. Windows reports no free memory apart from available, so there
   // the cache isn't known and the band has no height.
   const usedPlusCache = $derived(total.map((t, i) => (t == null ? null : free[i] == null ? used[i] : t - free[i]!)))
-  const hasSwap = $derived(swapUsed.some((v) => v != null && v > 0))
+  const hasSwap = $derived(swap === 'always' ? swapTotal.some((v) => v != null) : swap === 'used' && swapUsed.some((v) => v != null && v > 0))
   const top = $derived(Math.max(1, ...total.map((v) => v ?? 0)))
 
   const options = $derived.by(() => {
-    void hasSwap
+    void hasSwap, cache
     return untrack(() => {
-      const series: uPlot.Series[] = [{}, line('apps', C.ram, true), line('apps + cache', CACHE), line('total', C.axis, false, { width: 1 })]
+      const series: uPlot.Series[] = [{}, line('apps', C.ram, true), { ...line('apps + cache', CACHE), show: cache }, line('total', C.axis, false, { width: 1 })]
       if (hasSwap) series.push(line('swap', SWAP, false, { dash: [4, 3] }))
       return {
         ...base(win),
@@ -51,7 +58,7 @@
         scales: { ...base(win).scales, y: { range: () => [0, Math.ceil(topRef.v * 1.05)] as [number, number] } },
         axes: [xAxis(), { ...yAxis((v) => `${+v.toFixed(1)}`, 3), size: AXIS_W }],
         series,
-        bands: [{ series: [2, 1], fill: CACHE + '2e' }],
+        bands: cache ? [{ series: [2, 1], fill: CACHE + '2e' }] : [],
       } as Omit<uPlot.Options, 'width' | 'height'>
     })
   })
@@ -79,9 +86,9 @@
     <span class="num"><span class="text-text">{gb(at.u)} / {gb(at.t)}</span> GB used</span>
     <span class="flex-1"></span>
     <span class="num flex items-center gap-1"><span class="inline-block h-2 w-2.5" style="background:{C.ram}88"></span>apps {gb(at.u)} GB</span>
-    {#if at.cache != null}<span class="num flex items-center gap-1"><span class="inline-block h-2 w-2.5" style="background:{CACHE}55"></span>cache {gb(at.cache)} GB</span>{/if}
+    {#if cache && at.cache != null}<span class="num flex items-center gap-1"><span class="inline-block h-2 w-2.5" style="background:{CACHE}55"></span>cache {gb(at.cache)} GB</span>{/if}
     <span class="num">free {gb(at.f)} GB</span>
-    {#if at.st}<span class="num flex items-center gap-1"><span class="inline-block h-[2px] w-3" style="background:{SWAP}"></span>swap {gb(at.su)} / {gb(at.st)} GB</span>{/if}
+    {#if hasSwap && at.st}<span class="num flex items-center gap-1"><span class="inline-block h-[2px] w-3" style="background:{SWAP}"></span>swap {gb(at.su)} / {gb(at.st)} GB</span>{/if}
   </div>
   {#if !has}
     <div class="flex flex-1 items-center justify-center text-center text-muted">{host.problem || 'No RAM readings from llama-swap in this range.'}</div>

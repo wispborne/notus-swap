@@ -9,7 +9,8 @@
 
   // One server's CPU, from llama-swap's readings: the average and busiest
   // core as lines, and each core's use as a row of a heatmap under them.
-  let { data, host, named }: { data: DashboardData; host: Host; named: boolean } = $props()
+  // `show` picks the lines, the heatmap, or both.
+  let { data, host, named, show = 'both' }: { data: DashboardData; host: Host; named: boolean; show?: 'both' | 'heat' | 'lines' } = $props()
 
   const win: Window = { from: 0, to: 0 }
   $effect.pre(() => {
@@ -61,15 +62,16 @@
 
   const sync = $derived(`cpu:${host.prefix}`)
   const lineOpts = $derived.by(() => {
-    void sync
+    void sync, show
+    const alone = show === 'lines'
     return untrack(
       () =>
         ({
           ...base(win, sync),
-          padding: [6, 8, 2, 0],
+          padding: [6, 8, alone ? 0 : 2, 0],
           scales: { ...base(win).scales, y: { range: [0, 100] } },
-          // Only 100% is labelled: the heatmap's "core 0" sits right under the 0 line.
-          axes: [xAxis(false), { ...yAxis((v) => `${v}%`, 1), size: AXIS_W, splits: () => [100] }],
+          // Over the heatmap only 100% is labelled: the heatmap's "core 0" sits right under the 0 line.
+          axes: [xAxis(alone), alone ? { ...yAxis((v) => `${v}%`, 3), size: AXIS_W } : { ...yAxis((v) => `${v}%`, 1), size: AXIS_W, splits: () => [100] }],
           series: [{}, line('avg', C.cpu, true), line('busiest core', C.util)],
           cursor: { ...base(win, sync).cursor, y: false },
         }) as Omit<uPlot.Options, 'width' | 'height'>,
@@ -83,7 +85,7 @@
     ref = { xs: a.xs, rows, bucket: data.bucket_s }
   })
   const heatOpts = $derived.by(() => {
-    void coreKey, sync
+    void coreKey, sync, show
     return untrack(() => heatOptions(cores))
   })
   function heatOptions(names: number[]): Omit<uPlot.Options, 'width' | 'height'> {
@@ -91,7 +93,8 @@
     const n = Math.max(names.length, 1)
     return {
       ...base(win, sync),
-      padding: [0, 8, 0, 0],
+      // Alone, the heatmap needs room above for its "core 0" label.
+      padding: [show === 'heat' ? 6 : 0, 8, 0, 0],
       scales: { ...base(win).scales, y: { range: [0, n] } },
       axes: [
         xAxis(true),
@@ -171,13 +174,19 @@
       <span class="num">{cores.length} cores</span>
     {/if}
     <span class="flex-1"></span>
-    <span class="flex items-center gap-1"><span class="inline-block h-2 w-2.5" style="background:{C.cpu}88"></span>avg</span>
-    <span class="flex items-center gap-1"><span class="inline-block h-[2px] w-3" style="background:{C.util}"></span>busiest core</span>
+    {#if show !== 'heat'}
+      <span class="flex items-center gap-1"><span class="inline-block h-2 w-2.5" style="background:{C.cpu}88"></span>avg</span>
+      <span class="flex items-center gap-1"><span class="inline-block h-[2px] w-3" style="background:{C.util}"></span>busiest core</span>
+    {/if}
   </div>
   {#if !cores.length}
     <div class="flex flex-1 items-center justify-center text-center text-muted">{host.problem || 'No CPU readings from llama-swap in this range.'}</div>
   {:else}
-    <div class="h-[46px] flex-none"><UChart options={lineOpts} data={lineData} onCursor={onLines} /></div>
-    <div class="min-h-[40px] flex-1"><UChart options={heatOpts} data={heatData} onCursor={onHeat} zoomY={false} /></div>
+    {#if show !== 'heat'}
+      <div class={show === 'lines' ? 'min-h-0 flex-1' : 'h-[46px] flex-none'}><UChart options={lineOpts} data={lineData} onCursor={onLines} /></div>
+    {/if}
+    {#if show !== 'lines'}
+      <div class="min-h-[40px] flex-1"><UChart options={heatOpts} data={heatData} onCursor={onHeat} zoomY={false} /></div>
+    {/if}
   {/if}
 </div>

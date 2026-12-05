@@ -160,41 +160,91 @@ export function line(label: string, stroke: string, fill = false, extra: Partial
   }
 }
 
-/** One dot per value. A shape other than a circle is drawn by `shapePoints`. */
+/**
+ * One dot per value, in the model's shape (`shapePoints`). Dots are
+ * see-through, so where many overlap the colour builds up: 50% each, and
+ * 30% for the small dots of a crowded chart, which overlap more.
+ */
 export function dots(label: string, stroke: string, shape: Shape = 'circle'): uPlot.Series {
+  const hex = /^#[0-9a-f]{6}$/i.test(stroke)
+  const fill = hex ? stroke + '80' : stroke
   return {
     label,
     stroke,
     width: 0,
     paths: () => null,
-    points: { show: true, size: 5, fill: stroke, stroke, ...(shape !== 'circle' && { width: 0, paths: shapePoints(shape) }) },
+    points: { show: true, size: 5, fill, stroke: fill, width: 0, paths: shapePoints(shape, fill, hex ? stroke + '4d' : stroke) },
   }
 }
 
-// The size other shapes are drawn at, in CSS pixels: their 8 pixel grid at
-// one canvas pixel per grid pixel, so straight edges stay crisp. Larger than
-// the 5 px circle, because corners and points leave less of their box filled.
+// The size shapes are drawn at, in CSS pixels: their 8 pixel grid at one
+// canvas pixel per grid pixel, so straight edges stay crisp. Circles are
+// 5 px, because corners and points leave less of their box filled.
 const SHAPE_PX = 8
+const CIRCLE_PX = 5
+// A crowded chart draws every point as a small dot this size instead.
+const SMALL_PX = 3
+// A chart is crowded when it shows more points than its width in CSS pixels
+// divided by this.
+const CROWD_PX = 3
 
-/** Draws a series' points as one of the model shapes instead of circles. */
-function shapePoints(shape: Shape): uPlot.Series.Points.PathBuilder {
+// Whether each chart is crowded, worked out once per draw for all its series.
+const crowd = new WeakMap<uPlot, { key: string; crowded: boolean }>()
+function crowded(u: uPlot, i0: number, i1: number): boolean {
+  const key = `${u.scales.x.min},${u.scales.x.max},${u.bbox.width},${u.data[0].length},${u.series.map((s) => (s.show ? 1 : 0)).join('')}`
+  const c = crowd.get(u)
+  if (c?.key === key) return c.crowded
+  let n = 0
+  for (let si = 1; si < u.series.length; si++) {
+    if (!u.series[si].show) continue
+    const ys = u.data[si]
+    for (let i = i0; i <= i1; i++) if (ys[i] != null) n++
+  }
+  const crowded = n > u.bbox.width / uPlot.pxRatio / CROWD_PX
+  crowd.set(u, { key, crowded })
+  return crowded
+}
+
+/**
+ * Draws a series' points in a model's shape, or as small dots when the chart
+ * is crowded. Each point is filled on its own, because one path fills
+ * overlapping points only once and the see-through colour wouldn't build up.
+ */
+function shapePoints(shape: Shape, fill: string, smallFill: string): uPlot.Series.Points.PathBuilder {
   const base = new Path2D(shapes[shape].d)
   return (u, si, i0, i1) => {
-    const px = SHAPE_PX * uPlot.pxRatio
+    const small = crowded(u, i0, i1)
+    const round = small || shape === 'circle'
+    const px = (small ? SMALL_PX : round ? CIRCLE_PX : SHAPE_PX) * uPlot.pxRatio
     const half = px / 2
     const k = px / 8
     const xs = u.data[0]
     const ys = u.data[si]
     const scale = u.series[si].scale!
-    const out = new Path2D()
+    const ctx = u.ctx
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height)
+    ctx.clip()
+    ctx.fillStyle = small ? smallFill : fill
+    const t = ctx.getTransform()
     for (let i = i0; i <= i1; i++) {
       const y = ys[i]
       if (y == null) continue
       const cx = u.valToPos(xs[i], 'x', true)
       const cy = u.valToPos(y, scale, true)
-      out.addPath(base, new DOMMatrix([k, 0, 0, k, Math.round(cx - half), Math.round(cy - half)]))
+      if (round) {
+        ctx.beginPath()
+        ctx.arc(cx, cy, half, 0, 2 * Math.PI)
+        ctx.fill()
+      } else {
+        ctx.setTransform(t.multiply(new DOMMatrix([k, 0, 0, k, Math.round(cx - half), Math.round(cy - half)])))
+        ctx.fill(base)
+        ctx.setTransform(t)
+      }
     }
-    return { fill: out, stroke: null }
+    ctx.restore()
+    return { fill: new Path2D(), stroke: null }
   }
 }
 
