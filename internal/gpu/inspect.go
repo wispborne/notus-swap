@@ -69,7 +69,7 @@ type NvidiaDetail struct {
 }
 
 // deviceFiles are the files read from a card's device folder.
-var deviceFiles = []string{"vendor", "product_name", "uevent", "mem_info_vram_used", "mem_info_vram_total", "gpu_busy_percent"}
+var deviceFiles = []string{"vendor", "device", "revision", "product_name", "uevent", "mem_info_vram_used", "mem_info_vram_total", "gpu_busy_percent"}
 
 // Inspect reads every card under root and runs nvidia-smi once, the same
 // way Sample does, and keeps the raw values. nvidiaSMI "" skips nvidia-smi.

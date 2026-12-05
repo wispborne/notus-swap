@@ -53,8 +53,10 @@ type card struct {
 	label string
 }
 
-// Find lists the AMD cards under root, normally /sys/class/drm.
-func find(root string) []card {
+// Find lists the AMD cards under root, normally /sys/class/drm. A card
+// with no product_name is named from the ID lists (lookupName), once: known
+// gives the names found before, by device folder.
+func find(root string, known map[string]string) []card {
 	matches, _ := filepath.Glob(filepath.Join(root, "card*"))
 	var cards []card
 	for _, m := range matches {
@@ -67,6 +69,12 @@ func find(root string) []card {
 			continue
 		}
 		c := card{name: name, dev: dev, label: strings.TrimSpace(readString(filepath.Join(dev, "product_name")))}
+		if c.label == "" {
+			var ok bool
+			if c.label, ok = known[dev]; !ok {
+				c.label = lookupName(dev)
+			}
+		}
 		if hw, _ := filepath.Glob(filepath.Join(dev, "hwmon", "hwmon*")); len(hw) > 0 {
 			c.hwmon = hw[0]
 		}
@@ -150,7 +158,11 @@ func (s *Sampler) Sample() []Reading {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cards == nil || time.Since(s.at) > time.Minute {
-		s.cards = find(s.root)
+		known := map[string]string{}
+		for _, c := range s.cards {
+			known[c.dev] = c.label
+		}
+		s.cards = find(s.root, known)
 		s.smi = ""
 		if s.NvidiaSMI != "" {
 			s.smi, _ = exec.LookPath(s.NvidiaSMI)
