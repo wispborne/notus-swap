@@ -334,6 +334,12 @@ func run(log *slog.Logger, logs *logbuf.Buffer, listen, upstream, dbPath string,
 		} else if n > 0 {
 			log.Info("filled in draft counts for older requests", "count", n)
 		}
+		n, err = st.FillAllInVRAM(ctx, llamaswap.ArgsAllExpertsInVRAM)
+		if err != nil {
+			log.Error("could not mark older Strata requests that had every expert in VRAM", "err", err)
+		} else if n > 0 {
+			log.Info("marked older Strata requests that had every expert in VRAM", "count", n)
+		}
 		n, err = metrics.Recount(ctx, st, time.Now())
 		if err != nil {
 			log.Error("could not recount energy for older requests", "err", err)

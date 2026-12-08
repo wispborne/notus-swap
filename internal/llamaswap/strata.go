@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -74,6 +75,32 @@ func parseStrata(r io.Reader) (Strata, error) {
 func (s Strata) Loaded() bool {
 	_, ok := s.Engine["version"]
 	return ok
+}
+
+// AllExpertsInVRAM reports whether the engine has a VRAM slot for every
+// expert. The GPU then runs every expert itself, Strata counts no expert
+// lookups, and its records give no hit rate or PCIe share. Engines that don't
+// report "experts" never count.
+func (s Strata) AllExpertsInVRAM() bool {
+	experts, _ := s.Engine["experts"].(float64)
+	slots, _ := s.Engine["expert_slots"].(float64)
+	return experts > 0 && slots >= experts
+}
+
+// ArgsAllExpertsInVRAM is AllExpertsInVRAM for a stored command, from the
+// engine settings SettingArgs added to it.
+func ArgsAllExpertsInVRAM(args []string) bool {
+	engine := map[string]any{}
+	for _, a := range args {
+		for _, k := range []string{"experts", "expert_slots"} {
+			if v, ok := strings.CutPrefix(a, "--strata."+k+"="); ok {
+				if n, err := strconv.ParseFloat(v, 64); err == nil {
+					engine[k] = n
+				}
+			}
+		}
+	}
+	return Strata{Engine: engine}.AllExpertsInVRAM()
 }
 
 // engineState is the engine fields that describe the moment, not the

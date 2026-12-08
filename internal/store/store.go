@@ -766,6 +766,49 @@ func (s *Store) FillBuilds(ctx context.Context, build func(body []byte) string) 
 	})
 }
 
+// FillAllInVRAM sets all_in_vram, a hit rate of 1 and a PCIe share of 0 in
+// the server stats (capture.ServerStats) of requests that have no hit rate
+// and whose command allInVRAM accepts. It runs once, like FillCachedTokens,
+// and returns how many rows it changed.
+func (s *Store) FillAllInVRAM(ctx context.Context, allInVRAM func(args []string) bool) (int, error) {
+	const done = "filled_all_in_vram"
+	if v, err := s.Setting(ctx, done); err != nil || v != "" {
+		return 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT hash, args FROM model_cmds`)
+	if err != nil {
+		return 0, err
+	}
+	var hashes []string
+	for rows.Next() {
+		var hash, b string
+		if err := rows.Scan(&hash, &b); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		var args []string
+		if json.Unmarshal([]byte(b), &args) == nil && allInVRAM(args) {
+			hashes = append(hashes, hash)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	filled := 0
+	for _, h := range hashes {
+		res, err := s.db.ExecContext(ctx, `UPDATE requests
+			SET server_stats = json_set(server_stats, '$.expert_hit_rate', 1, '$.pcie_share', 0, '$.all_in_vram', json('true'))
+			WHERE cmd_hash = ? AND server_stats IS NOT NULL AND json_extract(server_stats, '$.expert_hit_rate') IS NULL`, h)
+		if err != nil {
+			return filled, err
+		}
+		n, _ := res.RowsAffected()
+		filled += int(n)
+	}
+	return filled, s.SetSetting(ctx, done, "1")
+}
+
 // FillDrafts sets draft_n and draft_accepted on requests stored before those
 // columns existed, by reading each response body with drafts. It runs once,
 // like FillCachedTokens.

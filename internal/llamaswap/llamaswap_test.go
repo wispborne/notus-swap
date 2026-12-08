@@ -276,6 +276,11 @@ func TestParseStrata(t *testing.T) {
 		t.Errorf("args %v", got)
 	}
 
+	// 0.1.54 didn't report "experts", so it never counts as all in VRAM.
+	if s.AllExpertsInVRAM() {
+		t.Error("an engine that doesn't report its experts counts as all in VRAM")
+	}
+
 	// Before the engine loads, only three fields are known.
 	s, _ = parseStrata(strings.NewReader(`{"engine": {"model": "qwen", "max_context": 131072, "images": true}, "requests": []}`))
 	if s.Loaded() {
@@ -283,5 +288,28 @@ func TestParseStrata(t *testing.T) {
 	}
 	if _, err := parseStrata(strings.NewReader(`{"live": {}}`)); err == nil {
 		t.Error("JSON without an engine block should give an error")
+	}
+}
+
+func TestAllExpertsInVRAM(t *testing.T) {
+	// From Strata 0.1.76's /metrics, and the same settings as stored with
+	// the model's command.
+	all := Strata{Engine: map[string]any{"experts": 10240.0, "expert_slots": 10240.0}}
+	some := Strata{Engine: map[string]any{"experts": 24576.0, "expert_slots": 18314.0}}
+	if !all.AllExpertsInVRAM() || some.AllExpertsInVRAM() {
+		t.Errorf("all %v, some %v", all.AllExpertsInVRAM(), some.AllExpertsInVRAM())
+	}
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"python", "server.py", "--strata.expert_slots=24576", "--strata.experts=24576", "--strata.kv=int8"}, true},
+		{[]string{"--strata.expert_slots=18314", "--strata.experts=24576"}, false},
+		{[]string{"--strata.expert_slots=15885"}, false}, // before Strata reported "experts"
+		{[]string{"llama-server", "--port", "${PORT}"}, false},
+	} {
+		if got := ArgsAllExpertsInVRAM(c.args); got != c.want {
+			t.Errorf("%v: got %v", c.args, got)
+		}
 	}
 }

@@ -126,3 +126,88 @@ func TestServerIssues(t *testing.T) {
 		}
 	}
 }
+
+func TestStrataAllInVRAM(t *testing.T) {
+	// Strata 0.1.76 with a VRAM slot for every expert: no hit rate, and
+	// nothing routed over PCIe.
+	rec := llamaswap.StrataRequest{ID: "e9ec7f573a0b", PromptTokens: 65336, OutputTokens: 202, FileMB: f64(0)}
+	got := statsOf(rec, true)
+	if !got.AllInVRAM || got.ExpertHitRate == nil || *got.ExpertHitRate != 1 || got.PCIeShare == nil || *got.PCIeShare != 0 {
+		t.Errorf("all in VRAM: %+v", got)
+	}
+	if got := statsOf(rec, false); got.AllInVRAM || got.ExpertHitRate != nil {
+		t.Errorf("some in VRAM, no hit rate: %+v", got)
+	}
+	rec.HitRate, rec.PCIeShare = f64(0.98), f64(0.01)
+	if got := statsOf(rec, true); got.AllInVRAM || *got.ExpertHitRate != 0.98 {
+		t.Errorf("a hit rate Strata gave is kept: %+v", got)
+	}
+
+	// Stored requests without a hit rate are filled in once, by their command.
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	at := time.Unix(1796682116, 0)
+	cmds := map[string][]string{
+		"all":  {"server.py", "--strata.expert_slots=24576", "--strata.experts=24576"},
+		"some": {"server.py", "--strata.expert_slots=18314", "--strata.experts=24576"},
+	}
+	for h, args := range cmds {
+		if err := st.SaveModelCmd(ctx, h, args, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(hash, stats string) int64 {
+		id, err := st.Begin(ctx, store.Begin{StartedAt: at, Method: "POST", Path: "/v1/chat/completions", Model: "qwen"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Finish(ctx, id, store.Finish{FinishedAt: at.Add(time.Second), State: store.StateDone, StatusCode: 200,
+			ResponseBody: []byte(`{}`), CmdHash: hash}); err != nil {
+			t.Fatal(err)
+		}
+		if stats != "" {
+			if err := st.SetServerStats(ctx, id, []byte(stats), nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+	missing := add("all", `{"first_token_ms":145,"disk_mb":0}`)
+	given := add("all", `{"expert_hit_rate":0.5,"pcie_share":0.1}`)
+	partial := add("some", `{"first_token_ms":145}`)
+	none := add("all", "")
+	n, err := st.FillAllInVRAM(ctx, llamaswap.ArgsAllExpertsInVRAM)
+	if err != nil || n != 1 {
+		t.Fatalf("filled %d, %v", n, err)
+	}
+	stats := func(id int64) *ServerStats {
+		r, _ := st.Get(ctx, id)
+		if r.ServerStats == nil {
+			return nil
+		}
+		var s ServerStats
+		if err := json.Unmarshal([]byte(*r.ServerStats), &s); err != nil {
+			t.Fatal(err)
+		}
+		return &s
+	}
+	if s := stats(missing); !s.AllInVRAM || *s.ExpertHitRate != 1 || *s.PCIeShare != 0 || *s.FirstTokenMs != 145 {
+		t.Errorf("missing: %+v", s)
+	}
+	if s := stats(given); s.AllInVRAM || *s.ExpertHitRate != 0.5 {
+		t.Errorf("given: %+v", s)
+	}
+	if s := stats(partial); s.AllInVRAM || s.ExpertHitRate != nil {
+		t.Errorf("partial: %+v", s)
+	}
+	if s := stats(none); s != nil {
+		t.Errorf("none: %+v", s)
+	}
+	if n, _ := st.FillAllInVRAM(ctx, llamaswap.ArgsAllExpertsInVRAM); n != 0 {
+		t.Errorf("ran twice: %d", n)
+	}
+}

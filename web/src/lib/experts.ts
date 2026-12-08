@@ -2,6 +2,9 @@
 // reports per request (capture.ServerStats).
 import type { ServerStats } from './api'
 
+/** The tooltip for a request with every expert in VRAM (`all_in_vram`). */
+export const allInVRAMNote = 'Every expert was kept in VRAM, so none were read from RAM or over PCIe.'
+
 export interface ExpertShares {
   /** Done from the VRAM cache. */
   vram: number

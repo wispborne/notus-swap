@@ -34,6 +34,10 @@ type ServerStats struct {
 	ThinkingRepeat float64 `json:"thinking_repeat,omitempty"`
 	// DiskMB is the expert data read from disk, in MB.
 	DiskMB *float64 `json:"disk_mb,omitempty"`
+	// AllInVRAM is set when the engine had a VRAM slot for every expert
+	// (llamaswap.Strata.AllExpertsInVRAM). Strata gives no hit rate then, so
+	// notus-swap sets ExpertHitRate to 1 and PCIeShare to 0.
+	AllInVRAM bool `json:"all_in_vram,omitempty"`
 }
 
 // strataLoop is the share of repeated thinking at which Strata itself
@@ -108,7 +112,7 @@ func (s *StrataStats) Finished(ctx context.Context, id int64, model string, star
 		if !ok {
 			continue
 		}
-		stats := statsOf(rec)
+		stats := statsOf(rec, m.AllExpertsInVRAM())
 		b, _ := json.Marshal(stats)
 		if err := s.Store.SetServerStats(ctx, id, b, serverIssues(&stats)); err != nil {
 			s.Log.Error("storing Strata's numbers for a request", "id", id, "err", err)
@@ -144,9 +148,13 @@ func (s *StrataStats) match(recs []llamaswap.StrataRequest, start, end time.Time
 	return found[0], true
 }
 
-func statsOf(r llamaswap.StrataRequest) ServerStats {
+func statsOf(r llamaswap.StrataRequest, allInVRAM bool) ServerStats {
 	out := ServerStats{ExpertHitRate: r.HitRate, PCIeShare: r.PCIeShare, ThinkingRestarts: r.Recoveries,
 		ThinkingRepeat: r.RepeatCoverage, DiskMB: r.FileMB}
+	if r.HitRate == nil && allInVRAM {
+		one, zero := 1.0, 0.0
+		out.ExpertHitRate, out.PCIeShare, out.AllInVRAM = &one, &zero, true
+	}
 	if r.FirstTokenS != nil {
 		ms := int64(math.Round(*r.FirstTokenS * 1000))
 		out.FirstTokenMs = &ms

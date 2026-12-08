@@ -113,6 +113,8 @@ export interface ServerStats {
   thinking_repeat?: number
   /** Expert data read from disk, in MB. */
   disk_mb?: number
+  /** Every expert had a VRAM slot. Strata gives no hit rate then, so notus-swap sets it to 1 and the PCIe share to 0. */
+  all_in_vram?: boolean
 }
 
 /** The numbers behind an issue. Only the fields that apply are set. */

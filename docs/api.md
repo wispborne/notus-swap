@@ -90,7 +90,7 @@ Each request has, among other fields:
 - `prompt_tokens` (includes cached ones), `cached_tokens`, `completion_tokens`
 - `prompt_per_second`, `predicted_per_second` (output speed), `prompt_ms`, `predicted_ms`
 - `draft_n` and `draft_accepted`: tokens drafted by speculative decoding, and how many the model kept. `null` when the server didn't report them.
-- `server_stats`: Strata's own numbers for the request, or `null` for other servers: `expert_hit_rate` (the share of expert lookups found in VRAM), `pcie_share`, `disk_mb`, `first_token_ms` (on Strata's clock), `thinking_restarts` and `thinking_repeat`. They arrive a moment after the request finishes.
+- `server_stats`: Strata's own numbers for the request, or `null` for other servers: `expert_hit_rate` (the share of expert lookups found in VRAM), `pcie_share`, `disk_mb`, `first_token_ms` (on Strata's clock), `thinking_restarts`, `thinking_repeat`, and `all_in_vram` (`true` when the model had a VRAM slot for every expert; `expert_hit_rate` is then 1 and `pcie_share` 0). They arrive a moment after the request finishes.
 - `energy_j` (GPU energy in joules), `queued_ms` (time spent waiting behind other requests)
 - `finish_reason`, `n_ctx` (the model's context size), `build` (the llama.cpp build)
 - `client_ip`, `user_agent`

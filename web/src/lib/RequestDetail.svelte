@@ -5,7 +5,7 @@
   import { describe, issueMutes } from './issues.svelte'
   import CopyButton from './CopyButton.svelte'
   import { live, liveIn, liveOutSpeed } from './live.svelte'
-  import { expertShares } from './experts'
+  import { allInVRAMNote, expertShares } from './experts'
   import Markdown from './Markdown.svelte'
   import { modelView, requestModelTitle, serverName, servers } from './servers.svelte'
   import ServerIcon from './ServerIcon.svelte'
@@ -136,8 +136,10 @@
         k: 'Experts in VRAM',
         v: `${pct(experts.vram)}${usual}`,
         title:
-          `Where the model's experts came from while generating: ${pct(experts.vram)} from the VRAM cache, ` +
-          `${pct(experts.pcie)} read over PCIe, ${pct(experts.missed)} missed the cache.` +
+          (server?.all_in_vram
+            ? allInVRAMNote
+            : `Where the model's experts came from while generating: ${pct(experts.vram)} from the VRAM cache, ` +
+              `${pct(experts.pcie)} read over PCIe, ${pct(experts.missed)} missed the cache.`) +
           (usualExperts != null ? ` This model's median over the requests listed is ${pct(usualExperts)} from VRAM.` : ''),
         bar: [
           { share: experts.vram, color: 'bg-experts' },

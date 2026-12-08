@@ -8,7 +8,7 @@
   import ChipPopover from '../lib/ChipPopover.svelte'
   import NotableChips from '../lib/NotableChips.svelte'
   import { heatColor, heatMap, type HeatColumn } from '../lib/heat'
-  import { expertShares } from '../lib/experts'
+  import { allInVRAMNote, expertShares } from '../lib/experts'
   import { rowChips } from '../lib/notable'
   import { modelId } from '../lib/modelIds.svelte'
   import { knownModel } from '../lib/modelNames.svelte'
@@ -1176,7 +1176,7 @@
     <td
       class="num relative text-right"
       style:color={heatFg('experts', r)}
-      title="{fixed(ex.vram * 100)}% from the VRAM cache, {fixed(ex.pcie * 100)}% read over PCIe, {fixed(ex.missed * 100)}% missed the cache.{usual != null ? ` This model usually gets ${fixed(usual * 100)}% from VRAM (the median over the requests listed).` : ''}"
+      title="{r.server_stats?.all_in_vram ? allInVRAMNote : `${fixed(ex.vram * 100)}% from the VRAM cache, ${fixed(ex.pcie * 100)}% read over PCIe, ${fixed(ex.missed * 100)}% missed the cache.`}{usual != null ? ` This model usually gets ${fixed(usual * 100)}% from VRAM (the median over the requests listed).` : ''}"
     >
       {@render withUnit(ex.vram * 100, 0, '%')}
       <span class="absolute inset-x-(--cell-px) bottom-[2px] flex h-[2px] rounded-sm bg-line-soft">
