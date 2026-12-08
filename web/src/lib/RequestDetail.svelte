@@ -98,7 +98,7 @@
       ['Queued', row.queued_ms ? duration(row.queued_ms) : null],
       ['In', row.prompt_tokens != null ? tok(row.prompt_tokens) : progress ? liveIn(progress) : null],
       [
-        'Cached',
+        'Cache',
         row.cached_tokens != null
           ? `${tok(row.cached_tokens)}${row.prompt_tokens ? ` (${pct(row.cached_tokens / row.prompt_tokens)})` : ''}`
           : progress?.cache != null
@@ -110,16 +110,16 @@
       [
         'In speed',
         row.prompt_per_second != null
-          ? `${num(row.prompt_per_second)} tok/s`
+          ? `${num(row.prompt_per_second)} t/s`
           : progress?.per_second != null
-            ? `${num(progress.per_second)} tok/s so far`
+            ? `${num(progress.per_second)} t/s so far`
             : null,
       ],
-      ['Out speed', genSpeed != null ? `${num(genSpeed, 1)} tok/s${row.predicted_per_second == null ? ' so far' : ''}` : null],
-      ['Drafts kept', row.draft_n ? `${row.draft_accepted ?? 0} of ${tok(row.draft_n)} (${pct((row.draft_accepted ?? 0) / row.draft_n)})` : null],
+      ['Out speed', genSpeed != null ? `${num(genSpeed, 1)} t/s${row.predicted_per_second == null ? ' so far' : ''}` : null],
+      ['Drafts kept', row.draft_n ? `${pct((row.draft_accepted ?? 0) / row.draft_n)} (${row.draft_accepted ?? 0} of ${tok(row.draft_n)})` : null],
       ['Duration', duration(end - row.started_at)],
       ['Energy', row.energy_j != null ? joules(row.energy_j) : null],
-      ['Per token', row.energy_j != null && row.completion_tokens ? `${(row.energy_j / row.completion_tokens).toFixed(2)} J` : null],
+      ['Energy per token', row.energy_j != null && row.completion_tokens ? `${(row.energy_j / row.completion_tokens).toFixed(2)} J` : null],
       ['Sent', bytes(row.request_bytes)],
       ['Received', row.response_bytes ? bytes(row.response_bytes) : null],
     ]

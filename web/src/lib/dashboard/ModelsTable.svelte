@@ -62,10 +62,10 @@
   <table class="w-full border-collapse text-[12.5px]">
     <thead class="sticky top-0 bg-panel">
       <tr class="border-b border-line text-left text-[11px] text-dim">
-        <th class={th}>Model</th><th class={th}>State</th><th class="{th} text-right">Requests</th><th class={th}>Generation speed trend</th>
-        <th class="{th} text-right" title="Share of prompt tokens reused from the cache">Cache</th>
-        <th class="{th} text-right">Out t/s</th><th class="{th} text-right">In t/s</th><th class="{th} text-right">TTFT p50</th>
-        <th class="{th} text-right">J / token</th><th class={th}>Last used</th><th class={th}></th>
+        <th class={th}>Model</th><th class={th}>State</th><th class="{th} text-right">Requests</th><th class={th}>Output speed trend</th>
+        <th class="{th} text-right" title="Share of prompt tokens reused from the cache">Cache %</th>
+        <th class="{th} text-right">Out t/s</th><th class="{th} text-right">In t/s</th><th class="{th} text-right" title="Median time to first token">TTFT</th>
+        <th class="{th} text-right">J/tok</th><th class={th}>Last used</th><th class={th}></th>
       </tr>
     </thead>
     <tbody>

@@ -63,7 +63,7 @@
         output tokens
       </label>
       <label class={row} title="Small prompts may not fill a processing batch. Cached tokens are excluded from this minimum.">
-        Prompt speed: at least
+        Input speed: at least
         <input type="number" min="0" step="256" class={field} value={draft.min_new_prompt} onchange={(e) => (draft.min_new_prompt = whole(e.currentTarget.value))} />
         new prompt tokens
       </label>
@@ -71,9 +71,9 @@
         <input type="checkbox" class="accent-primary" bind:checked={draft.alone} />
         Exclude overlapping requests
       </label>
-      <label class={row} title="Image processing can distort prompt speed comparisons with text-only requests.">
+      <label class={row} title="Image processing can distort input speed comparisons with text-only requests.">
         <input type="checkbox" class="accent-primary" bind:checked={draft.no_images} />
-        Exclude images from prompt speed
+        Exclude images from input speed
       </label>
       <div class={row} title="The prompt's size, cached tokens included. Empty or 0 means no limit.">
         Prompt size from
@@ -119,7 +119,7 @@
     <button class="rounded px-2 py-0.5 text-xs text-muted hover:text-text disabled:opacity-50" disabled={sameFilter(draft, defaults)} onclick={() => (draft = structuredClone($state.snapshot(defaults)))}>Reset to defaults</button>
     {#if counts}
       <span class="text-xs text-muted">
-        Included from {count(counts.requests)} finished requests: {count(counts.gen_counted)} for output speed, {count(counts.prompt_counted)} for prompt speed{changed ? ' (unsaved)' : ''}.
+        Included from {count(counts.requests)} finished requests: {count(counts.gen_counted)} for output speed, {count(counts.prompt_counted)} for input speed{changed ? ' (unsaved)' : ''}.
       </span>
     {/if}
     {#if error}<span class="text-xs text-err">{error}</span>{/if}

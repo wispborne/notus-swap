@@ -384,8 +384,8 @@
     { key: 'cache', label: 'Cache', num: true, title: 'Prompt tokens reused from the cache' },
     { key: 'in', label: 'In', num: true, title: 'Prompt tokens, including cached tokens' },
     { key: 'out', label: 'Out', num: true, title: 'Generated tokens' },
-    { key: 'in_tps', label: 'In t/s', num: true, title: 'Prompt processing speed, tokens per second' },
-    { key: 'out_tps', label: 'Out t/s', num: true, title: 'Generation speed, tokens per second' },
+    { key: 'in_tps', label: 'In t/s', num: true, title: 'Input speed: prompt tokens processed per second' },
+    { key: 'out_tps', label: 'Out t/s', num: true, title: 'Output speed: tokens generated per second' },
     {
       key: 'drafts',
       label: 'Drafts %',
@@ -1230,8 +1230,8 @@
   {:else if k === 'out'}
     {@const n = flight ? flight.chunks : r.completion_tokens}
     <td class="num text-right" style:color={heatFg(k, r)} title={tokenTitle(n, tokensFull('out'))}>{@render tokenCount(n, tokensFull('out'))}</td>
-  {:else if k === 'in_tps'}{@render maybeLive(r.prompt_per_second, progress?.per_second, 0, 'Prompt speed so far', 't/s', heatFg(k, r))}
-  {:else if k === 'out_tps'}{@render maybeLive(r.predicted_per_second, liveOutSpeed(flight), 1, 'Generation speed so far', 't/s', heatFg(k, r))}
+  {:else if k === 'in_tps'}{@render maybeLive(r.prompt_per_second, progress?.per_second, 0, 'Input speed so far', 't/s', heatFg(k, r))}
+  {:else if k === 'out_tps'}{@render maybeLive(r.predicted_per_second, liveOutSpeed(flight), 1, 'Output speed so far', 't/s', heatFg(k, r))}
   {:else if k === 'experts'}{@render expertsPct(r)}
   {:else if k === 'drafts'}{@render draftsPct(r)}
   {:else if k === 'ttft'}<td class="num text-right" style:color={heatFg(k, r)}>{@render seconds(ttft(r))}</td>

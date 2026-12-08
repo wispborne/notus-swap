@@ -187,7 +187,7 @@
 
   const speedCols = [
     { key: 'gen', label: 'Output speed', digits: 1, kinds: 'client, prompt size range, and JSON or schema output' },
-    { key: 'prompt', label: 'Prompt speed', digits: 0, kinds: 'new-token count range and total prompt size range' },
+    { key: 'prompt', label: 'Input speed', digits: 0, kinds: 'new-token count range and total prompt size range' },
   ] as const
 </script>
 
@@ -280,7 +280,7 @@
       </button>
       {#if builds}
         <span class="flex items-center gap-1.5">
-          {count(builds.gen_counted)} of {count(builds.requests)} finished requests count toward output speed, {count(builds.prompt_counted)} toward prompt speed.
+          {count(builds.gen_counted)} of {count(builds.requests)} finished requests count toward output speed, {count(builds.prompt_counted)} toward input speed.
           <InfoTip class="translate-y-px" text="Speeds are medians, with the number of requests counted in brackets. Change compares a row with the row below on the same kinds of requests. Each kind needs at least 10 requests in both rows." />
         </span>
       {/if}
@@ -338,7 +338,7 @@
                 {@const ch = b[`${c.key}_change`]}
                 {@const compared = b[`${c.key}_compared`]}
                 <td class="num text-right" title="Median of {count(counted)} included requests">
-                  {#if speed != null}{num(speed, c.digits)} tok/s <span class="text-[11px] text-dim">({count(counted)})</span>{:else}<span class="text-dim">–</span>{/if}
+                  {#if speed != null}{num(speed, c.digits)} t/s <span class="text-[11px] text-dim">({count(counted)})</span>{:else}<span class="text-dim">–</span>{/if}
                 </td>
                 <td class="num">
                   {#if ch != null}
@@ -390,7 +390,7 @@
               <td class="text-muted">{when(r.started_at)}</td>
               <td><StatusPill row={r} /></td>
               <td class="num text-right">{num(r.completion_tokens)} tok</td>
-              <td class="num text-right">{num(r.predicted_per_second, 1)} tok/s</td>
+              <td class="num text-right">{num(r.predicted_per_second, 1)} t/s</td>
               <td class="font-mono text-muted" title={r.build ?? ''}>{r.build ? shortBuild(r.build) : ''}</td>
               <td class="max-w-[320px] truncate text-muted">{r.preview}</td>
             </tr>

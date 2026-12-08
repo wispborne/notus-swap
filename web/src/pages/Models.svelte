@@ -260,7 +260,7 @@
     { key: 'requests', label: 'Requests', num: true, title: 'Requests captured, and how many of them failed' },
     { key: 'cache', label: 'Cache %', num: true, title: 'Share of prompt tokens reused from the cache, over all requests' },
     { key: 'out_tps', label: 'Out t/s', num: true, title: "Median output speed for the model's current build and settings. Choose included requests in the Speed tab." },
-    { key: 'in_tps', label: 'In t/s', num: true, title: "Median prompt speed for the model's current build and settings. Choose included requests in the Speed tab." },
+    { key: 'in_tps', label: 'In t/s', num: true, title: "Median input speed for the model's current build and settings. Choose included requests in the Speed tab." },
     { key: 'load', label: 'Load time', num: true, title: 'Average time from starting to ready' },
     { key: 'energy', label: 'Energy', num: true, title: 'Total GPU energy for this model' },
     { key: 'last_used', label: 'Last used', title: 'When the model last got a request' },

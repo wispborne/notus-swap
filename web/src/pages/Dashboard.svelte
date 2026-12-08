@@ -71,18 +71,18 @@
     // Adding temperatures together means nothing, so there is no Combined.
     g_temp: { title: 'GPU temperature', minW: 2, minH: 3, gpu: { modes: ['highest', 'split', 'stacked'], def: 'stacked' } },
     t_energy: { title: 'Energy today', minW: 2, minH: 2 },
-    t_speed: { title: 'Generation speed', minW: 2, minH: 2 },
+    t_speed: { title: 'Output speed', minW: 2, minH: 2 },
     t_ttft: { title: 'Time to first token', minW: 2, minH: 2 },
-    t_cache: { title: 'Prompt cache', minW: 2, minH: 2 },
+    t_cache: { title: 'Cache hits', minW: 2, minH: 2 },
     timeline: { title: 'Timeline', minW: 6, minH: 7 },
     inflight: { title: 'Active requests', minW: 3, minH: 2 },
     swaps: { title: 'Model loads', minW: 3, minH: 2 },
     energy: { title: 'Energy per token by model', minW: 3, minH: 2 },
     models: { title: 'Models', minW: 6, minH: 3 },
-    gen: { title: 'Generation speed (tok/s)', minW: 3, minH: 3, legend: true },
-    pp: { title: 'Prompt processing (tok/s)', minW: 3, minH: 3, legend: true },
+    gen: { title: 'Output speed (t/s)', minW: 3, minH: 3, legend: true },
+    pp: { title: 'Input speed (t/s)', minW: 3, minH: 3, legend: true },
     ttft: { title: 'Time to first token (s)', minW: 3, minH: 3, legend: true },
-    cache: { title: 'Prompt cache hit (%)', minW: 3, minH: 3, legend: true },
+    cache: { title: 'Cache hits (%)', minW: 3, minH: 3, legend: true },
     jpt: { title: 'Energy per token (J/tok)', minW: 3, minH: 3, legend: true },
     rpm: { title: 'Requests', minW: 4, minH: 3 },
     power: { title: 'Power', minW: 4, minH: 3 },
@@ -588,7 +588,7 @@
             <div class="text-[11px] text-muted">Range total: {kwh(data?.energy.range_system_wh ?? data?.energy.range_gpu_wh)}</div>
           {:else if it.id === 't_speed'}
             {#if genSpeeds.length <= 1}
-              <div class="text-[26px] leading-tight font-semibold num">{num(genSpeeds[0]?.genSpeed, 1)} <span class="text-sm font-normal text-muted">tok/s</span></div>
+              <div class="text-[26px] leading-tight font-semibold num">{num(genSpeeds[0]?.genSpeed, 1)} <span class="text-sm font-normal text-muted">t/s</span></div>
               {#if genSpeeds[0]}
                 <div class="flex min-w-0 items-center gap-1.5 text-[11px] text-muted" title={modelTitle(genSpeeds[0].model)}>
                   <ModelMark model={genSpeeds[0].model} /><span class="truncate">{modelLabel(genSpeeds[0].model)}</span>
@@ -606,7 +606,7 @@
                       >{#if head}<span class="min-w-0 truncate whitespace-pre text-muted">{head}</span>{/if}<span class="max-w-full truncate whitespace-pre {head ? 'flex-none' : ''}">{tail}</span></span
                     >
                     <span class="num flex-none font-semibold">{num(s.genSpeed, 1)}</span>
-                    <span class="flex-none text-[11px] text-muted">tok/s</span>
+                    <span class="flex-none text-[11px] text-muted">t/s</span>
                   </div>
                 {/each}
               </div>
@@ -631,9 +631,9 @@
           {:else if it.id === 'models'}
             <ModelsTable {data} known={knownModels.filter((m) => privacy.visible(m.model))} />
           {:else if it.id === 'gen'}
-            <ModelScatter {data} legend={legendMode(it.id)} value={(r) => r.predicted_per_second} format={(v) => v.toFixed(1)} unit=" tok/s" />
+            <ModelScatter {data} legend={legendMode(it.id)} value={(r) => r.predicted_per_second} format={(v) => v.toFixed(1)} unit=" t/s" />
           {:else if it.id === 'pp'}
-            <ModelScatter {data} legend={legendMode(it.id)} value={(r) => r.prompt_per_second} format={(v) => num(v)} unit=" tok/s" log />
+            <ModelScatter {data} legend={legendMode(it.id)} value={(r) => r.prompt_per_second} format={(v) => num(v)} unit=" t/s" log />
           {:else if it.id === 'ttft'}
             <ModelScatter {data} legend={legendMode(it.id)} value={(r) => { const t = ttftOf(r); return t == null ? null : t / 1000 }} format={(v) => v.toFixed(1)} unit=" s" />
           {:else if it.id === 'cache'}

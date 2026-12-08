@@ -197,7 +197,7 @@
   })
   const fanData = $derived(perCard('fan'))
 
-  // Generation speed: one dot per finished request, one series per model.
+  // Output speed: one dot per finished request, one series per model.
   const speedPoints = $derived(data.requests.filter((r) => r.predicted_per_second && r.finished_at))
   const speedOpts = $derived.by(() => (void modelKey, untrack(() => strip(models.map((m) => dots(m, modelColor(m), modelShape(m))), (v) => `${Math.round(v)}`, true))))
   const speedData = $derived.by<uPlot.AlignedData>(() => {
@@ -274,7 +274,7 @@
   </div>
   {#if hasFan}<div class="relative min-h-[40px] flex-1"><span class={label}>Fan (%)</span><UChart options={fanOpts} data={fanData} {onCursor} /></div>{/if}
   <div class="relative min-h-[60px] flex-[1.3]">
-    <span class={label}>Generation speed (tok/s), one dot per request</span>
+    <span class={label}>Output speed (t/s), one dot per request</span>
     <UChart options={speedOpts} data={speedData} {onCursor} />
   </div>
 </div>
