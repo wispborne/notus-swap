@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
-  import { listRequests, getRequestSummary, servedModel, summaryFromStart, type ListFilter, type Summary } from '../lib/api'
-  import { fixed, shortBuild, when } from '../lib/format'
+  import { listRequests, listModelEvents, getRequestSummary, servedModel, summaryFromStart, type ListFilter, type ModelEvent, type Summary } from '../lib/api'
+  import { duration, fixed, shortBuild, when } from '../lib/format'
   import ModelMark from '../lib/ModelMark.svelte'
   import { issueKinds, issueMutes } from '../lib/issues.svelte'
   import { live, liveInTitle, liveOutSpeed } from '../lib/live.svelte'
@@ -182,7 +182,63 @@
     limit = Math.max(PAGE, rows.filter((r) => r.state !== 'in_flight').length)
     loading = false
     for (const s of ask) fixStale(s)
+    for (const s of ask) readLoads(s)
   }
+
+  // Each server's finished model loads over the span its rows cover, for the
+  // lines that mark where a server changed models. A server too old to have
+  // the list shows no lines.
+  let loads = $state.raw<Record<string, ModelEvent[]>>({})
+  const loadTimers: Record<string, ReturnType<typeof setTimeout>> = {}
+  const loadSeqs: Record<string, number> = {}
+  function readLoads(server: string, wait = 0) {
+    clearTimeout(loadTimers[server])
+    loadTimers[server] = setTimeout(async () => {
+      const mine = rows.filter((r) => (r.server ?? '') === server)
+      if (!mine.length) return
+      const seq = (loadSeqs[server] = (loadSeqs[server] ?? 0) + 1)
+      const since = Math.min(...mine.map((r) => r.started_at))
+      let evs: ModelEvent[]
+      try {
+        evs = await listModelEvents(since, server)
+      } catch {
+        evs = []
+      }
+      if (seq !== loadSeqs[server]) return
+      loads = { ...loads, [server]: evs.filter((e) => e.to === 'ready' && e.load_ms != null) }
+    }, wait)
+  }
+
+  // A line under a request marks where its server had loaded a different
+  // model than the request before it on that server used. Only a load that
+  // started after the earlier request started, and was ready before this
+  // one ended, counts. So two models loaded side by side get no lines.
+  type ModelChange = { server: string; from: string; to: string; load: ModelEvent }
+  const changes = $derived.by(() => {
+    const out = new Map<string, ModelChange>()
+    const byServer = new Map<string, Summary[]>()
+    for (const r of visibleRows) {
+      const s = r.server ?? ''
+      byServer.set(s, [...(byServer.get(s) ?? []), r])
+    }
+    for (const [s, list] of byServer) {
+      const evs = loads[s]
+      if (!evs?.length) continue
+      const mv = modelView(s)
+      list.sort((a, b) => a.started_at - b.started_at)
+      for (let i = 1; i < list.length; i++) {
+        const prev = list[i - 1]
+        const cur = list[i]
+        const from = mv.id(servedModel(prev))
+        const to = mv.id(servedModel(cur))
+        if (!from || !to || from === to) continue
+        const end = cur.finished_at ?? Infinity
+        const load = evs.findLast((e) => mv.id(e.model) === to && e.at - e.load_ms! >= prev.started_at && e.at <= end)
+        if (load) out.set(rk(cur), { server: s, from, to, load })
+      }
+    }
+    return out
+  })
 
   // Live requests are added at the top, so a page left open for days kept
   // every request it saw. Past as many finished rows as the loads brought,
@@ -298,6 +354,7 @@
     const merged = [...rows.map((r) => byKey.get(rk(r)) ?? r), ...fresh.filter((r) => !old.has(rk(r)))]
     rows = trim(merged.sort(byNewest))
     if (res.models) addModels(server, res.models)
+    readLoads(server)
   }
 
   onMount(() => {
@@ -322,6 +379,7 @@
         const id = modelView(server).id(servedModel(r))
         if (id && !models.some((m) => m.id === id && m.servers.includes(server))) addModels(server, [id])
       } else if (e.type === 'finish' || e.type === 'settled') {
+        if (e.type === 'finish') readLoads(server, 1000)
         await refreshRow(server, e.id)
       }
     })
@@ -1189,6 +1247,26 @@
   {/if}
 {/snippet}
 
+<!-- The line under the first request a server answered with a newly loaded model. -->
+{#snippet modelChange(c: ModelChange)}
+  {@const mv = modelView(c.server)}
+  {@const sv = c.server ? servers.get(c.server) : servers.list.find((s) => s.self)}
+  <tr>
+    <td colspan={visibleCols.length} class="border-b border-line-soft bg-surface px-(--cell-px) py-[3px] text-[11px] text-muted">
+      <div class="sticky left-(--cell-px) flex w-fit items-center gap-1.5 whitespace-nowrap" title="Loaded at {when(c.load.at)}">
+        {#if servers.many}<ServerIcon server={sv} /><span>{serverName(sv)}</span><span class="text-dim">·</span>{/if}
+        <span>Model changed:</span>
+        <ModelMark model={c.from} color={mv.color(c.from)} shape={mv.shape(c.from)} /><span>{mv.label(c.from)}</span>
+        <!-- An arrow pointing right, on a 7 by 7 pixel grid. -->
+        <svg viewBox="0 0 7 7" class="block size-[7px] text-dim" fill="currentColor" shape-rendering="crispEdges" aria-label="to"><path d="M0 3h4V1h1v1h1v1h1v1H6v1H5v1H4V4H0z" /></svg>
+        <ModelMark model={c.to} color={mv.color(c.to)} shape={mv.shape(c.to)} /><span class="text-text">{mv.label(c.to)}</span>
+        <span class="text-dim">·</span>
+        <span>loaded in {duration(c.load.load_ms)}{c.load.auto ? ' (default model)' : ''}</span>
+      </div>
+    </td>
+  </tr>
+{/snippet}
+
 {#snippet cell(k: string, r: Summary, flight: ReturnType<typeof live.flights.get>)}
   {@const progress = flight?.progress}
   {#if k === 'time'}<td class="num" title={timeSeconds ? undefined : when(r.started_at)}>{when(r.started_at, timeSeconds)}</td>
@@ -1445,6 +1523,8 @@
         {#if !usePanel && open === rk(r)}
           <tr><td colspan={visibleCols.length} class="border-b border-line-soft bg-[#252930] px-3.5 py-3"><RequestDetail row={r} usualExperts={heat.median('experts', r)} onopen={(id) => (open = rk({ server: r.server, id }))} /></td></tr>
         {/if}
+        {@const change = changes.get(rk(r))}
+        {#if change}{@render modelChange(change)}{/if}
       {:else}
         <tr><td colspan={visibleCols.length} class="px-3 py-6 text-center text-muted">{loading ? 'Loading…' : 'No matching requests.'}</td></tr>
       {/each}

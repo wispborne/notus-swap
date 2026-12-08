@@ -256,6 +256,22 @@ export function listRequests(f: ListFilter, before?: number, limit = 100, server
   return getJSON<RequestList>(url)
 }
 
+/** One model changing state in llama-swap. load_ms is set on the change to "ready" that ends a load. */
+export interface ModelEvent {
+  at: number
+  model: string
+  from: string
+  to: string
+  load_ms?: number
+  /** Set on the steps of a load notus-swap started itself. */
+  auto?: boolean
+}
+
+/** One server's model state changes from a time until now, oldest first. */
+export function listModelEvents(since: number, server = '') {
+  return getJSON<ModelEvent[]>(api(server, `/notus/api/model-events?since=${Math.floor(since)}`))
+}
+
 export function getRequest(id: number, server = '') {
   return getJSON<Detail>(api(server, `/notus/api/requests/${id}`))
 }

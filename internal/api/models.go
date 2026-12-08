@@ -15,6 +15,7 @@ import (
 func (a *API) registerModels(r *router) {
 	r.handle("GET /notus/api/models", "Per-model totals, load times and speeds (stats), and what each model's server reported (props).", a.models)
 	r.handle("GET /notus/api/models/{model}/events", "A model's state changes, newest first. Query: limit.", a.modelEvents)
+	r.handle("GET /notus/api/model-events", "Every model's state changes in a time span, oldest first. Query: since and until (unix ms; until defaults to now).", a.allModelEvents)
 	r.handle("GET /notus/api/models/{model}/builds", "A model's speeds on each llama.cpp build and command. Query: filter (a speed filter as JSON).", a.modelBuilds)
 	r.handle("GET /notus/api/speed-filter", "Which requests count toward speeds, and the default.", a.getSpeedFilter)
 	r.handle("PUT /notus/api/speed-filter", "Save which requests count toward speeds.", a.putSpeedFilter)
@@ -57,6 +58,33 @@ func (a *API) modelEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, evs)
+}
+
+// allModelEvents: GET /notus/api/model-events?since=&until=, oldest first.
+// The Requests page reads the loads in the span its rows cover. A span with
+// no since starts at the oldest event.
+func (a *API) allModelEvents(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	since, err1 := msParam(q.Get("since"), 0)
+	until, err2 := msParam(q.Get("until"), time.Now().UnixMilli())
+	if err1 != nil || err2 != nil {
+		http.Error(w, "Expected since and until to be unix milliseconds", http.StatusBadRequest)
+		return
+	}
+	evs, err := a.Store.ModelEvents(r.Context(), time.UnixMilli(since), time.UnixMilli(until))
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	writeJSON(w, evs)
+}
+
+// msParam reads a query value in unix milliseconds, or def when it is empty.
+func msParam(v string, def int64) (int64, error) {
+	if v == "" {
+		return def, nil
+	}
+	return strconv.ParseInt(v, 10, 64)
 }
 
 // modelBuilds: GET /notus/api/models/{model}/builds. The model's speed on
