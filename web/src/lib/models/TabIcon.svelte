@@ -1,8 +1,8 @@
 <script lang="ts">
   // The icons for the Models page's row buttons, one per tab of the model
-  // detail: solid shapes drawn at 14 px on a 14-unit grid, so one unit is
+  // detail, and its own page: solid shapes drawn at 14 px on a 14-unit grid, so one unit is
   // one pixel.
-  let { name }: { name: 'log' | 'loads' | 'builds' | 'requests' } = $props()
+  let { name }: { name: 'log' | 'loads' | 'builds' | 'requests' | 'page' } = $props()
 </script>
 
 <svg viewBox="0 0 14 14" width="14" height="14" class="block" fill="currentColor" aria-hidden="true">
@@ -16,6 +16,9 @@
   {:else if name === 'builds'}
     <!-- A lightning bolt, for speed. -->
     <path d="M8.5 1 2.5 8h4l-1 5 6-7h-4z" />
+  {:else if name === 'page'}
+    <!-- A page with a folded corner and three lines cut out of it: the model's own page. -->
+    <path fill-rule="evenodd" d="M2 1h7l3 3v9H2zM4 6h6v1H4zm0 2h6v1H4zm0 2h4v1H4z" />
   {:else}
     <!-- A request going out and an answer coming back, like the sidebar's Requests icon. -->
     <path d="M1 3h8V1l4 3-4 3V5H1z" />

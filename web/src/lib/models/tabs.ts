@@ -8,3 +8,8 @@ export const detailTabs: { tab: DetailTab; label: string; short: string }[] = [
   { tab: 'builds', label: 'Speed by build and settings', short: 'Speed' },
   { tab: 'requests', label: 'Recent requests', short: 'Requests' },
 ]
+
+/** The address of a model's own page. server is the one that runs it, '' for this one. */
+export function modelPage(model: string, server = ''): string {
+  return `/notus/models/${encodeURIComponent(model)}${server ? `?server=${encodeURIComponent(server)}` : ''}`
+}

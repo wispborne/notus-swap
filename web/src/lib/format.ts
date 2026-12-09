@@ -74,3 +74,11 @@ export function shortBuild(build: string) {
 }
 
 export { modelColor } from './modelColors.svelte'
+
+/** A token count in thousands: one decimal under 10k, so small counts still differ, and whole thousands above. Millions get an M. */
+export function shortTokens(v: number): { n: string; unit: 'k' | 'M' } {
+  if (v >= 999_500) return { n: (v / 1e6).toFixed(1), unit: 'M' }
+  if (v >= 9_950) return { n: String(Math.round(v / 1000)), unit: 'k' }
+  if (v >= 50) return { n: (v / 1000).toFixed(1), unit: 'k' }
+  return { n: '<0.1', unit: 'k' }
+}

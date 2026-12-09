@@ -17,6 +17,7 @@ func (a *API) registerModels(r *router) {
 	r.handle("GET /notus/api/models/{model}/events", "A model's state changes, newest first. Query: limit.", a.modelEvents)
 	r.handle("GET /notus/api/model-events", "Every model's state changes in a time span, oldest first. Query: since and until (unix ms; until defaults to now).", a.allModelEvents)
 	r.handle("GET /notus/api/models/{model}/builds", "A model's speeds on each llama.cpp build and command. Query: filter (a speed filter as JSON), points=1 (add each counted request's speeds).", a.modelBuilds)
+	r.handle("GET /notus/api/models/{model}/history", "One short entry per finished, failed or cancelled request of a model, oldest first, with the builds they ran on. Query: since (unix ms).", a.modelHistory)
 	r.handle("GET /notus/api/speed-filter", "Which requests count toward speeds, and the default.", a.getSpeedFilter)
 	r.handle("PUT /notus/api/speed-filter", "Save which requests count toward speeds.", a.putSpeedFilter)
 	r.handle("POST /notus/api/models/unload", "Unload every model.", a.unloadAll)
@@ -121,6 +122,29 @@ func (a *API) modelBuilds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSONGzip(w, r, map[string]any{"builds": builds, "cmds": cmds})
+}
+
+// modelHistory: GET /notus/api/models/{model}/history?since=<unix ms>. One
+// short entry per request of the model since then (all of them without
+// since), for the model page's charts by day. Speeds use the saved speed
+// filter, and muted issues are left out.
+func (a *API) modelHistory(w http.ResponseWriter, r *http.Request) {
+	since, err := msParam(r.URL.Query().Get("since"), 0)
+	if err != nil || since < 0 {
+		http.Error(w, "Expected since to be unix milliseconds", http.StatusBadRequest)
+		return
+	}
+	mutes, err := a.issueMutes(r.Context())
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	h, err := a.Store.ModelHistory(r.Context(), a.modelNames(r.PathValue("model")), since, a.SpeedFilter(r.Context()), mutes)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	writeJSONGzip(w, r, h)
 }
 
 // SpeedFilter is the speed_filter setting: which requests count toward

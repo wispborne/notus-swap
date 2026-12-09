@@ -18,6 +18,7 @@
   const loadConfig = () => import('./pages/Config.svelte')
   const loadModels = () => import('./pages/Models.svelte')
   const loadLogs = () => import('./pages/Logs.svelte')
+  const loadModelPage = () => import('./pages/ModelPage.svelte')
 
   const pages = [
     { path: 'dashboard', label: 'Dashboard', ready: true },
@@ -34,10 +35,19 @@
   }
   const first = current()
   let page = $state(first)
+  // /notus/models/<id> is one model's own page, under Models in the sidebar.
+  // ?server=<id> picks the server that runs it.
+  function modelRoute() {
+    const m = location.pathname.match(/^\/notus\/models\/([^/]+)/)
+    return m ? { model: decodeURIComponent(m[1]), server: new URLSearchParams(location.search).get('server') ?? '', key: location.pathname + location.search } : null
+  }
+  let route = $state(modelRoute())
   // Start loading page code and Dashboard or Requests data before the privacy
   // settings finish loading.
   const loaders: Record<string, (() => Promise<unknown>) | undefined> = { dashboard: loadDashboard, config: loadConfig, models: loadModels, logs: loadLogs }
-  loaders[first]?.()
+  // svelte-ignore state_referenced_locally
+  if (route) loadModelPage()
+  else loaders[first]?.()
   if (first === 'dashboard') prefetchDashboard()
   if (first === 'requests') {
     // The same filters the page reads from the URL. A time range changes the
@@ -86,7 +96,7 @@
     privacy.load()
     live.connect()
     const removeTooltip = installTooltip()
-    const pop = () => (page = current())
+    const pop = () => ((page = current()), (route = modelRoute()))
     addEventListener('popstate', pop)
     // Links marked data-nav change page without reloading.
     const click = (e: MouseEvent) => {
@@ -95,6 +105,7 @@
       e.preventDefault()
       history.pushState(null, '', a.href)
       page = current()
+      route = modelRoute()
       scrollTo(0, 0)
     }
     addEventListener('click', click)
@@ -161,6 +172,10 @@
     {:else if page === 'dashboard'}
       {#await loadDashboard() then m}<m.default />{/await}
     {:else if page === 'requests'}<Requests />
+    {:else if page === 'models' && route}
+      {#key route.key}
+        {#await loadModelPage() then m}<m.default model={route.model} server={route.server} />{/await}
+      {/key}
     {:else if page === 'models'}
       {#await loadModels() then m}<m.default />{/await}
     {:else if page === 'logs'}

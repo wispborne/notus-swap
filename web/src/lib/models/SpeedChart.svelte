@@ -7,6 +7,7 @@
   import { cssColor } from '../theme.svelte'
   import { dots, xAxis, yAxis, zeroToMax } from '../dashboard/charts'
   import UChart from '../dashboard/UChart.svelte'
+  import { openRequest } from './history'
   import type { SpeedPoint } from './SpeedHistory.svelte'
 
   // One speed over time for one model (see SpeedHistory). pts are sorted by
@@ -22,6 +23,7 @@
     medians,
     label,
     describe,
+    height = 150,
   }: {
     model: string
     server?: string
@@ -34,6 +36,8 @@
     medians: (number | null)[]
     label: (row: number) => string
     describe: (from: number, to: number) => string
+    /** In pixels. */
+    height?: number
   } = $props()
 
   // A run is a stretch of requests in a row on one build and command. Its
@@ -171,15 +175,10 @@
     hover = `#${p.id} · ${num(p[key], digits)} t/s · ${label(p.row)}${m != null ? ` (median ${num(m, digits)})` : ''} · ${when(p.at)}`
     hoverId = p.id
   }
-  function open() {
-    if (hoverId == null) return
-    history.pushState(null, '', `/notus/requests?open=${server ? `${server}:${hoverId}` : hoverId}`)
-    dispatchEvent(new PopStateEvent('popstate'))
-    scrollTo(0, 0)
-  }
+  const open = () => hoverId != null && openRequest(hoverId, server)
 </script>
 
-<div class="relative h-[150px]">
+<div class="relative" style:height="{height}px">
   {#if hover}
     <div class="num pointer-events-none absolute top-0 right-0 left-0 z-10 truncate bg-panel/90 text-[11px] text-text">{hover}</div>
   {/if}

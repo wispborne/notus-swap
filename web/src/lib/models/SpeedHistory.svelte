@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+  import { rangeMs, ranges } from './range'
   import SpeedChart from './SpeedChart.svelte'
 
   // A model's speeds over time: one dot per counted request, and a line at
@@ -20,6 +21,9 @@
   //
   // label(row) names a row's build and command, such as "b11146 #3".
   // describe(from, to) says what changed between two rows, for the tooltip.
+  // height is each chart's height in pixels. range, when given ('1d', '7d',
+  // '30d', '90d' or 'all'), is set by the page, and the range buttons are
+  // left out.
   let {
     model,
     server = '',
@@ -27,6 +31,8 @@
     points,
     label,
     describe,
+    height = 150,
+    range: fixedRange,
   }: {
     model: string
     server?: string
@@ -34,14 +40,10 @@
     points: SpeedPoint[]
     label: (row: number) => string
     describe: (from: number, to: number) => string
+    height?: number
+    range?: string
   } = $props()
 
-  const ranges = [
-    { key: '1d', label: '24 hours', ms: 86_400_000 },
-    { key: '7d', label: '7 days', ms: 7 * 86_400_000 },
-    { key: '30d', label: '30 days', ms: 30 * 86_400_000 },
-    { key: 'all', label: 'All', ms: 0 },
-  ] as const
   const rangeKey = 'models_speed_range'
   let range = $state<string>(
     (() => {
@@ -58,7 +60,7 @@
       localStorage.setItem(rangeKey, k)
     } catch {}
   }
-  const span = $derived(ranges.find((r) => r.key === range)?.ms ?? 0)
+  const span = $derived(rangeMs(fixedRange ?? range))
   const shown = $derived(span ? points.filter((p) => p.at >= Date.now() - span) : points)
 
   const charts = $derived(
@@ -81,6 +83,7 @@
 </script>
 
 <div class="mb-3">
+  {#if fixedRange == null}
   <div class="mb-1 flex items-center gap-1 text-xs text-muted">
     {#each ranges as r}
       <button
@@ -90,14 +93,15 @@
       >
     {/each}
   </div>
+  {/if}
   <div class="grid gap-x-4 gap-y-2 xl:grid-cols-2">
     {#each charts as c (c.key)}
       <div class="min-w-0">
         <div class="text-[11px] text-muted">{c.title} <span class="text-dim">(t/s)</span></div>
         {#if c.pts.length}
-          <SpeedChart {model} {server} pts={c.pts} key={c.key} digits={c.digits} from={c.from} to={c.to} medians={c.medians} {label} {describe} />
+          <SpeedChart {model} {server} {height} pts={c.pts} key={c.key} digits={c.digits} from={c.from} to={c.to} medians={c.medians} {label} {describe} />
         {:else}
-          <div class="flex h-[150px] items-center text-[11px] text-dim">No counted requests in this range.</div>
+          <div class="flex items-center text-[11px] text-dim" style:height="{height}px">No counted requests in this range.</div>
         {/if}
       </div>
     {/each}

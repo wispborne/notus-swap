@@ -5,9 +5,10 @@
   import { fixed, joules, lastUsed, loadTime, shortBuild } from '../lib/format'
   import ModelMark from '../lib/ModelMark.svelte'
   import { capChips, contextChip, type ModelProps } from '../lib/models/caps'
+  import ModelActions from '../lib/models/ModelActions.svelte'
   import ModelDetail from '../lib/models/ModelDetail.svelte'
   import TabIcon from '../lib/models/TabIcon.svelte'
-  import { detailTabs, type DetailTab } from '../lib/models/tabs'
+  import { detailTabs, modelPage, type DetailTab } from '../lib/models/tabs'
   import { modelShow } from '../lib/modelNames.svelte'
   import NotableChips from '../lib/NotableChips.svelte'
   import { api } from '../lib/serverPath'
@@ -160,43 +161,21 @@
   )
   const unlistedCount = $derived(sections.reduce((n, sec) => n + sec.unlistedCount, 0))
 
-  // A button stays disabled until its model's state changes, so it can't be
-  // pressed twice while llama-swap acts on it. A restart waits for ready, as
-  // it passes through stopping and stopped on the way. A change also brings
-  // new numbers (a load time, for one).
+  // A change of a model's state brings new numbers (a load time, for one).
   // Keys are mk(server, model).
-  let busy = $state<Record<string, string>>({})
   let lastState: Record<string, string> = {}
   $effect(() => {
     let changed = false
     for (const sec of sections) {
       for (const m of sec.known) {
         const key = mk(sec.server, m.model)
-        if (key in lastState && lastState[key] !== m.state) {
-          changed = true
-          const b = untrack(() => busy[key])
-          if (b && (b !== 'restart' || m.state === 'ready')) delete busy[key]
-        }
+        if (key in lastState && lastState[key] !== m.state) changed = true
         lastState[key] = m.state
       }
     }
     if (changed) untrack(loadStats)
   })
   let actionError = $state('')
-  async function act(sec: Section, model: string, action: 'load' | 'unload' | 'restart') {
-    const key = mk(sec.server, model)
-    busy[key] = action
-    actionError = ''
-    try {
-      const res = await fetch(api(sec.server, `/notus/api/models/${encodeURIComponent(model)}/${action}`), { method: 'POST' })
-      if (!res.ok) throw new Error((await res.text()).trim() || res.statusText)
-    } catch (e) {
-      actionError = `Couldn't ${action} ${sec.mv.label(model)}: ${e instanceof Error ? e.message : e}`
-      delete busy[key]
-    }
-    // Give up waiting for a state change. A restart includes a load, which can take minutes.
-    setTimeout(() => busy[key] === action && delete busy[key], action === 'restart' ? 300_000 : 30_000)
-  }
   // The servers whose models are being unloaded.
   let unloadingAll = $state<Record<string, boolean>>({})
   async function unloadAll(sec: Section) {
@@ -211,10 +190,10 @@
     unloadingAll[sec.server] = false
   }
 
-  // Load, unload, restart and unload all take two clicks. The first turns the
-  // button into "Click to confirm …", and the second acts. The button goes
-  // back after 5 s, or on a click anywhere else. Keys are "<mk> <action>",
-  // or "unload-all <server>".
+  // Unload all takes two clicks, like each model's buttons (ModelActions).
+  // The first turns the button into "Click to confirm …", and the second
+  // acts. The button goes back after 5 s, or on a click anywhere else. Keys
+  // are "unload-all <server>".
   let armed = $state<string | null>(null)
   let disarm: ReturnType<typeof setTimeout> | undefined
   function confirmed(key: string) {
@@ -227,8 +206,6 @@
     disarm = setTimeout(() => (armed = null), 5000)
     return false
   }
-  const doing = { load: 'Loading…', unload: 'Unloading…', restart: 'Restarting…' }
-  const label = { load: 'Load', unload: 'Unload', restart: 'Restart' }
   const armedCls = 'border-warn! bg-warn/10 text-warn'
 
   // The open model, by its mk key.
@@ -361,9 +338,8 @@
   }
   const th = 'px-2 py-1.5 font-medium whitespace-nowrap'
   const btn = 'rounded border border-line bg-panel2 px-2 text-xs hover:border-primary disabled:opacity-50 disabled:hover:border-line'
-  // The second line's buttons are all 20 px tall. The tab buttons have a
-  // clear border so they match the bordered ones.
-  const act2 = 'inline-flex h-[20px] items-center rounded border border-line bg-panel2 px-2 text-[11.5px] hover:border-primary disabled:opacity-50 disabled:hover:border-line'
+  // The second line's buttons are all 20 px tall (see ModelActions). The tab
+  // buttons have a clear border so they match the bordered ones.
 </script>
 
 <svelte:window onclick={windowClick} />
@@ -377,19 +353,6 @@
 <!-- Copies the model's ID, the name clients send. Shown while the row is hovered. -->
 {#snippet copyId(model: string)}
   <CopyButton class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" title="Copy model ID ({model})" text={() => model} />
-{/snippet}
-
-<!-- Load, unload or restart, each needing a second click to confirm. -->
-{#snippet actButton(sec: Section, model: string, action: 'load' | 'unload' | 'restart', disabled: boolean, title?: string)}
-  {@const key = `${mk(sec.server, model)} ${action}`}
-  <button
-    class="{act2} {armed === key ? armedCls : ''}"
-    data-confirm
-    {disabled}
-    {title}
-    onclick={(e) => (e.stopPropagation(), confirmed(key) && act(sec, model, action))}
-    >{busy[mk(sec.server, model)] === action ? doing[action] : armed === key ? `Click to confirm ${action}` : label[action]}</button
-  >
 {/snippet}
 
 <!-- One cell of a movable column. m is the model's entry in llama-swap's
@@ -451,19 +414,7 @@
       <!-- Indented to start under the model's name: the arrow, the mark and their gaps are 25 px. -->
       <div class="flex flex-wrap items-center gap-1 pl-[25px]">
         {#if m}
-          {@const b = busy[key]}
-          {#if m.state === 'stopped'}
-            {@render actButton(sec, model, 'load', !!b || !sec.up)}
-          {:else}
-            {@render actButton(sec, model, 'unload', !!b || m.state === 'stopping')}
-          {/if}
-          {@render actButton(
-            sec,
-            model,
-            'restart',
-            !!b || !sec.up || m.state !== 'ready',
-            m.state === 'ready' ? 'Unload the model and load it again' : 'Only a loaded model can be restarted',
-          )}
+          <ModelActions {model} server={sec.server} state={m.state} up={sec.up} onerror={(msg) => (actionError = msg)} />
           <span class="mx-1.5 h-3.5 w-px bg-line"></span>
         {/if}
         {#each detailTabs as t (t.tab)}
@@ -478,6 +429,13 @@
             </button>
           {/if}
         {/each}
+        <a
+          data-nav
+          class="inline-flex h-[20px] items-center gap-1 rounded border border-transparent px-1.5 text-[11.5px] text-muted hover:bg-panel2 hover:text-text"
+          href={modelPage(model, sec.server)}
+          title="Speed, problems and usage over time"
+          onclick={(e) => e.stopPropagation()}><TabIcon name="page" />Full page</a
+        >
       </div>
     </td>
   </tr>
