@@ -27,11 +27,15 @@ const (
 	TagMessages    = "messages"     // an Anthropic Messages API call
 	TagNotStreamed = "not_streamed" // a request that could stream, but didn't
 	TagCacheMiss   = "cache_miss"   // a big prompt with little of it cached
+	// TagCompaction: the client asked the model to summarize the conversation
+	// so far, so it can carry on with a shorter prompt. Text is "update" when
+	// the summary replaces an earlier one.
+	TagCompaction = "compaction"
 )
 
 // TagsVersion goes up whenever the tags change. At startup, stored requests
 // get their tags worked out again if the last run used an older version.
-const TagsVersion = 7
+const TagsVersion = 8
 
 // A prompt this big with under a tenth of it cached is a cache miss.
 const (
@@ -63,6 +67,13 @@ const sampleChars = 200
 func RequestTags(path string, body []byte, streaming bool) []Tag {
 	var tags []Tag
 	x := readTagRequest(body)
+	if found, update := x.compaction(); found {
+		t := Tag{Kind: TagCompaction}
+		if update {
+			t.Text = "update"
+		}
+		tags = append(tags, t)
+	}
 	// Tool results come first, because they come before an answer's tool calls.
 	if last, all := x.toolResults(); len(last) > 0 {
 		tags = append(tags, Tag{Kind: TagToolResults, N: int64(len(last)), Of: int64(all), Items: last})
@@ -100,6 +111,12 @@ func Tags(path string, body []byte, streaming bool, resp *Parsed, prompt, cached
 // It saves reading a large request body a second time.
 func withAnswer(req []Tag, resp *Parsed, prompt, cached *int64) []Tag {
 	var out []Tag
+	// A compaction stays first: it says the most about the request.
+	for _, r := range req {
+		if r.Kind == TagCompaction {
+			out = append(out, r)
+		}
+	}
 	if resp != nil {
 		// Tool results come before tool calls, since they are in the prompt.
 		for _, r := range req {
@@ -130,7 +147,7 @@ func withAnswer(req []Tag, resp *Parsed, prompt, cached *int64) []Tag {
 		if (r.Kind == TagThinking || r.Kind == TagNoThinking) && hasKind(out, TagThinking) {
 			continue
 		}
-		if r.Kind == TagToolResults && hasKind(out, TagToolResults) {
+		if (r.Kind == TagToolResults || r.Kind == TagCompaction) && hasKind(out, r.Kind) {
 			continue
 		}
 		out = append(out, r)
@@ -203,6 +220,7 @@ type tagRequest struct {
 		} `json:"format"`
 	} `json:"text"` // Responses API
 	JSONSchema  json.RawMessage `json:"json_schema"` // llama.cpp's own
+	System      json.RawMessage `json:"system"`      // Anthropic
 	Messages    []tagMessage    `json:"messages"`
 	Input       json.RawMessage `json:"input"`
 	InputPrefix json.RawMessage `json:"input_prefix"`
@@ -351,6 +369,64 @@ func (x tagRequest) messages() []tagMessage {
 	var items []tagMessage
 	_ = json.Unmarshal(x.Input, &items)
 	return items
+}
+
+// compactionPrompts are the starts of the messages clients send to have the
+// conversation summarized. update marks those that revise an earlier summary.
+var compactionPrompts = []struct {
+	text   string
+	system bool // found at the start of the system message, not the last user message
+	update bool
+}{
+	// opencode
+	{text: "You MUST summarize the conversation above into a structured summary"},
+	{text: "Update the existing checkpoint in the conversation above into one consolidated summary", update: true},
+	{text: "Provide a detailed prompt for continuing our conversation above"}, // older versions
+	// Hermes Agent. Its last message starts with "PREVIOUS SUMMARY:" when it revises one.
+	{text: "You are a summarization agent creating a context checkpoint", system: true},
+	// Codex
+	{text: "You are performing a CONTEXT CHECKPOINT COMPACTION"},
+	// Claude Code, after a line telling the model not to call tools.
+	{text: "Your task is to create a detailed summary of the conversation so far"},
+}
+
+// compaction reports whether the request asks the model to summarize the
+// conversation so far, and whether that summary replaces an earlier one.
+func (x tagRequest) compaction() (found, update bool) {
+	messages := x.messages()
+	if len(messages) == 0 {
+		return false, false
+	}
+	var system, last string
+	if m := messages[0]; m.Role == "system" || m.Role == "developer" {
+		system = plainText(m.Content)
+	}
+	// The prompt must end with the request to summarize.
+	if m := messages[len(messages)-1]; m.Role == "user" {
+		last = plainText(m.Content)
+	}
+	if system == "" {
+		system = plainText(x.System) // Anthropic
+	}
+	// The prompt is near the start, after at most a short preamble.
+	head := func(s string) string {
+		s = strings.TrimSpace(s)
+		if len(s) > 2000 {
+			s = s[:2000]
+		}
+		return s
+	}
+	system, last = head(system), head(last)
+	for _, p := range compactionPrompts {
+		in := last
+		if p.system {
+			in = system
+		}
+		if in != "" && strings.Contains(in, p.text) {
+			return true, p.update || (p.system && strings.HasPrefix(last, "PREVIOUS SUMMARY:"))
+		}
+	}
+	return false, false
 }
 
 // toolResults lists the tool results at the end of the prompt, the answers

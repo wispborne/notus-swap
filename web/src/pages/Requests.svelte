@@ -1239,6 +1239,37 @@
   {/if}
 {/snippet}
 
+<!-- The line above a request that had the model summarize the conversation so
+     far. Requests above it in the same conversation carry the summary in
+     place of the turns it covers. -->
+{#snippet compaction(r: Summary, update: boolean)}
+  {@const sv = r.server ? servers.get(r.server) : servers.list.find((s) => s.self)}
+  {@const client = sourceLabel(r)}
+  {@const k = (v: number) => `${shortTokens(v).n}${shortTokens(v).unit}`}
+  {@const counts = r.prompt_tokens != null && r.completion_tokens != null}
+  <tr>
+    <td colspan={visibleCols.length} class="border-b border-line-soft bg-surface px-(--cell-px) py-[3px] text-[11px] text-muted">
+      <div
+        class="sticky left-(--cell-px) flex w-fit items-center gap-[5px] whitespace-nowrap"
+        title={counts ? `${r.prompt_tokens!.toLocaleString('en-US')} prompt tokens, ${r.completion_tokens!.toLocaleString('en-US')} tokens of summary` : undefined}
+      >
+        {#if servers.many}<ServerIcon server={sv} /><span>{serverName(sv)}</span><span class="text-dim">·</span>{/if}
+        {#if r.state === 'in_flight'}
+          <span>Compacting a conversation{update ? ' again' : ''}{client ? ` (${client})` : ''}…</span>
+        {:else}
+          <span>Conversation compacted{update ? ' again' : ''}{client ? ` (${client})` : ''}</span>
+          {#if counts && r.state === 'done'}
+            <span class="text-dim">·</span>
+            <span><span class="text-text">{k(r.prompt_tokens!)}</span> tokens summarized in <span class="text-text">{k(r.completion_tokens!)}</span></span>
+          {:else if r.state !== 'done'}
+            <span class="text-dim">·</span><span>did not finish</span>
+          {/if}
+        {/if}
+      </div>
+    </td>
+  </tr>
+{/snippet}
+
 <!-- The line under the first request a server answered with a newly loaded model. -->
 {#snippet modelChange(c: ModelChange)}
   {@const mv = modelView(c.server)}
@@ -1507,6 +1538,8 @@
     <tbody>
       {#each shown as r (rk(r))}
         {@const flight = r.state === 'in_flight' ? live.of(r.server ?? '')?.get(r.id) : undefined}
+        {@const compacted = r.tags?.find((t) => t.kind === 'compaction')}
+        {#if compacted}{@render compaction(r, compacted.text === 'update')}{/if}
         <tr
           class="cursor-pointer [&>td]:border-b [&>td]:border-line-soft [&>td]:px-(--cell-px) [&>td]:py-1.5 [&>td]:whitespace-nowrap {current === rk(r) ? '[&>td]:bg-primary/10' : `${r.state === 'in_flight' ? '[&>td]:bg-secondary/[0.07]' : ''} hover:[&>td]:bg-hover`} {r.state === 'in_flight' ? 'row-live' : ''}"          onclick={() => rowClick(r)}
         >

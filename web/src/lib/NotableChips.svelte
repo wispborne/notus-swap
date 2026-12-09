@@ -52,6 +52,10 @@
       <!-- Two bars that overlap in time, like lanes on a timeline. -->
       <rect x="1" y="3" width="10" height="4" fill="currentColor" stroke="none" shape-rendering="crispEdges" />
       <rect x="5" y="9" width="10" height="4" fill="currentColor" stroke="none" shape-rendering="crispEdges" opacity=".6" />
+    {:else if name === 'compact'}
+      <!-- Two arrows pressing on a bar from above and below: a conversation squeezed into a summary. -->
+      <path d="M3.5 1h9L8 6zM3.5 15h9L8 10z" fill="currentColor" stroke="none" />
+      <rect x="1" y="7" width="14" height="2" fill="currentColor" stroke="none" shape-rendering="crispEdges" />
     {/if}
   </svg>
 {/snippet}

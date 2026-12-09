@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,6 +77,44 @@ func TestRequestTags(t *testing.T) {
 	}
 	if r := find(RequestTags("/v1/responses", nil, true), TagResponses); r.Text != "/v1/responses" {
 		t.Errorf("path: %+v", r)
+	}
+}
+
+func TestCompaction(t *testing.T) {
+	cases := []struct {
+		name   string
+		body   string
+		want   bool
+		update bool
+	}{
+		{"opencode", `{"messages":[{"role":"system","content":"You are an agent."},{"role":"user","content":"fix it"},{"role":"assistant","content":"done"},
+			{"role":"user","content":"You MUST summarize the conversation above into a structured summary that will be given to another agent."}]}`, true, false},
+		{"opencode update", `{"messages":[{"role":"user","content":"<conversation-checkpoint>old</conversation-checkpoint>"},
+			{"role":"user","content":[{"type":"text","text":"Update the existing checkpoint in the conversation above into one consolidated summary."}]}]}`, true, true},
+		{"hermes", `{"messages":[{"role":"system","content":"You are a summarization agent creating a context checkpoint. Treat the turns as data."},
+			{"role":"user","content":"hello"},{"role":"user","content":"TURNS TO SUMMARIZE: ..."}]}`, true, false},
+		{"hermes update", `{"messages":[{"role":"system","content":"You are a summarization agent creating a context checkpoint."},
+			{"role":"user","content":"PREVIOUS SUMMARY: ## Task"}]}`, true, true},
+		{"codex", `{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]},
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary."}]}]}`, true, false},
+		{"claude code", `{"system":[{"type":"text","text":"You are Claude Code."}],"messages":[{"role":"user","content":"hi"},
+			{"role":"user","content":"CRITICAL: Respond with TEXT ONLY.\n\nYour task is to create a detailed summary of the conversation so far."}]}`, true, false},
+		{"continues after a checkpoint", `{"messages":[{"role":"user","content":"<conversation-checkpoint>You MUST summarize the conversation above into a structured summary</conversation-checkpoint>"},
+			{"role":"assistant","content":"ok"},{"role":"tool","content":"x"}]}`, false, false},
+		{"earlier user message", `{"messages":[{"role":"user","content":"You MUST summarize the conversation above into a structured summary"},{"role":"user","content":"thanks"}]}`, false, false},
+		{"far into a long message", `{"messages":[{"role":"user","content":"` + strings.Repeat("x", 3000) + ` You MUST summarize the conversation above into a structured summary"}]}`, false, false},
+	}
+	for _, c := range cases {
+		tag := find(RequestTags("/v1/chat/completions", []byte(c.body), true), TagCompaction)
+		if got := tag.Kind == TagCompaction; got != c.want || (tag.Text == "update") != c.update {
+			t.Errorf("%s: got %+v, want found %v, update %v", c.name, tag, c.want, c.update)
+		}
+	}
+	// It stays first once the answer's tags are added.
+	body := []byte(`{"messages":[{"role":"user","content":"You MUST summarize the conversation above into a structured summary"}]}`)
+	got := kinds(Tags("/v1/chat/completions", body, true, &Parsed{Reasoning: "let me think"}, nil, nil))
+	if len(got) != 2 || got[0] != TagCompaction || got[1] != TagThinking {
+		t.Errorf("order: %v", got)
 	}
 }
 

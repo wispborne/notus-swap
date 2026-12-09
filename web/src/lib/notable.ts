@@ -4,7 +4,7 @@ import type { Summary, Tag } from './api'
 import { issueKinds } from './issues.svelte'
 import type { LiveOutput } from './live.svelte'
 
-export type Icon = 'tool' | 'result' | 'think' | 'nothink' | 'image' | 'audio' | 'warn' | 'nostream' | 'parallel'
+export type Icon = 'tool' | 'result' | 'think' | 'nothink' | 'image' | 'audio' | 'warn' | 'nostream' | 'parallel' | 'compact'
 
 export interface Chip {
   kind: string
@@ -118,6 +118,7 @@ const colors: Record<string, string> = {
   json: '#6aa8ff',
   schema: '#6aa8ff',
   cache_miss: '#f0b85a',
+  compaction: '#c5e478',
 }
 
 // The Parallel chip, built in rowChips, is a muted slate blue with Colorful on.
@@ -223,6 +224,19 @@ function baseChip(t: Tag, inFlight: boolean): Chip {
       }
     case 'not_streamed':
       return { kind: t.kind, icon: 'nostream', label: '', bright: false, title: 'Not streamed', lines: ['Streaming was disabled for this request'] }
+    case 'compaction':
+      return {
+        kind: t.kind,
+        icon: 'compact',
+        label: '',
+        bright: false,
+        title: 'Compaction',
+        lines: [
+          t.text === 'update'
+            ? 'The client asked the model to update its earlier summary of the conversation, so it can carry on with a shorter prompt.'
+            : 'The client asked the model to summarize the conversation so far, so it can carry on with a shorter prompt.',
+        ],
+      }
     case 'cache_miss':
       return {
         kind: t.kind,
