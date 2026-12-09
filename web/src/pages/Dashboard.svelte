@@ -590,7 +590,7 @@
             {#if genSpeeds.length <= 1}
               <div class="text-[26px] leading-tight font-semibold num">{num(genSpeeds[0]?.genSpeed, 1)} <span class="text-sm font-normal text-muted">t/s</span></div>
               {#if genSpeeds[0]}
-                <div class="flex min-w-0 items-center gap-1.5 text-[11px] text-muted" title={modelTitle(genSpeeds[0].model)}>
+                <div class="flex min-w-0 items-center gap-[4px] text-[11px] text-muted" title={modelTitle(genSpeeds[0].model)}>
                   <ModelMark model={genSpeeds[0].model} /><span class="truncate">{modelLabel(genSpeeds[0].model)}</span>
                 </div>
               {/if}
@@ -600,7 +600,7 @@
               <div class="min-h-0 overflow-auto text-[12.5px]">
                 {#each genSpeeds as s (s.model)}
                   {@const [head, tail] = genNames.get(modelLabel(s.model)) ?? ['', modelLabel(s.model)]}
-                  <div class="flex items-center gap-1.5 py-px">
+                  <div class="flex items-center gap-[5px] py-px">
                     <ModelMark model={s.model} />
                     <span class="flex min-w-0 flex-1" title={modelTitle(s.model)}
                       >{#if head}<span class="min-w-0 truncate whitespace-pre text-muted">{head}</span>{/if}<span class="max-w-full truncate whitespace-pre {head ? 'flex-none' : ''}">{tail}</span></span

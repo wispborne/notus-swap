@@ -10,15 +10,16 @@
     icon,
     color,
     tint = true,
+    size = 15,
     class: cls = '',
     title,
-  }: { server?: Server; icon?: ServerIconName; color?: string; tint?: boolean; class?: string; title?: string } = $props()
+  }: { server?: Server; icon?: ServerIconName; color?: string; tint?: boolean; size?: number; class?: string; title?: string } = $props()
 
   const i = $derived(serverIcons[icon ?? serverIcon(server)])
 </script>
 
 <span class="inline-flex flex-none {cls}" style:color={tint ? (color ?? serverColor(server)) : undefined} {title}>
-  <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" fill-rule="evenodd" shape-rendering={'crisp' in i ? 'crispEdges' : undefined} aria-hidden="true"
+  <svg width={size} height={size} viewBox="0 0 12 12" fill="currentColor" fill-rule="evenodd" aria-hidden="true"
     ><path d={i.d} /></svg
   >
 </span>

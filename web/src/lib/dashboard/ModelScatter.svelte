@@ -81,15 +81,15 @@
   {#if !models.length}
     <div class="flex-none text-[11px] leading-4 text-dim">No finished requests in this range.</div>
   {:else if legend === 'names'}
-    <div class="flex flex-none flex-wrap gap-x-2.5 text-[11px] leading-4 text-muted">
-      {#each models as m}<span class="flex items-center gap-1" title={modelTitle(m)}><ModelMark model={m} />{short.get(modelLabel(m))}</span>{/each}
+    <div class="flex flex-none flex-wrap gap-x-[10px] text-[11px] leading-4 text-muted">
+      {#each models as m}<span class="flex items-center gap-[4px]" title={modelTitle(m)}><ModelMark model={m} />{short.get(modelLabel(m))}</span>{/each}
       {#if log}<span class="text-muted">· log scale</span>{/if}
     </div>
   {/if}
   <div class="relative min-h-0 flex-1">
     <!-- Dots only: drawn over the chart's top right corner, so they take no room of their own. -->
     {#if legend === 'dots' && models.length}
-      <div class="absolute top-0.5 right-0 z-[5] flex max-w-[60%] flex-wrap justify-end gap-1.5 rounded border border-line bg-panel/90 px-1.5 py-1">
+      <div class="absolute top-0.5 right-0 z-[5] flex max-w-[60%] flex-wrap justify-end gap-[5px] rounded border border-line bg-panel/90 px-[5px] py-[4px]">
         {#each models as m}<span class="flex" title={modelTitle(m)}><ModelMark model={m} /></span>{/each}
       </div>
     {/if}

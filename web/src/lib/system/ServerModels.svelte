@@ -72,10 +72,10 @@
   <ul class="divide-y divide-line-soft rounded-md border border-line">
     {#each hiddenModels as m (m)}
       <li class="px-3 py-1.5">
-        <div class="flex items-center gap-2">
+        <div class="flex items-center">
           {@render mark(m)}
-          <span class="flex-1 truncate" title={mv.title(m)}>{mv.label(m)}</span>
-          <button class="rounded border border-line bg-panel2 px-2 text-xs hover:border-primary" onclick={() => setHidden(m, false)}>Unhide</button>
+          <span class="ml-[2px] flex-1 truncate" title={mv.title(m)}>{mv.label(m)}</span>
+          <button class="ml-[8px] rounded border border-line bg-panel2 px-2 text-xs hover:border-primary" onclick={() => setHidden(m, false)}>Unhide</button>
         </div>
         {#if picking === m && mv.visible(m)}<div class="mt-1.5 mb-0.5"><MarkPicker model={m} {server} /></div>{/if}
       </li>
@@ -90,10 +90,10 @@
 <ul class="divide-y divide-line-soft rounded-md border border-line">
   {#each shownModels as m (m)}
     <li class="px-3 py-1.5">
-      <div class="flex items-center gap-2">
+      <div class="flex items-center">
         {@render mark(m)}
-        <span class="flex-1 truncate" title={mv.title(m)}>{mv.label(m)}</span>
-        <button class="rounded border border-line bg-panel2 px-2 text-xs hover:border-primary" onclick={() => setHidden(m, true)}>Hide</button>
+        <span class="ml-[2px] flex-1 truncate" title={mv.title(m)}>{mv.label(m)}</span>
+        <button class="ml-[8px] rounded border border-line bg-panel2 px-2 text-xs hover:border-primary" onclick={() => setHidden(m, true)}>Hide</button>
       </div>
       {#if picking === m}<div class="mt-1.5 mb-0.5"><MarkPicker model={m} {server} /></div>{/if}
     </li>
@@ -107,7 +107,7 @@
 {#snippet mark(m: string)}
   {#if mv.visible(m)}
     <button
-      class="grid size-5 place-items-center rounded border {picking === m ? 'border-primary' : 'border-transparent hover:border-line'}"
+      class="grid size-[17px] place-items-center rounded border {picking === m ? 'border-primary' : 'border-transparent hover:border-line'}"
       title="Choose colour and shape"
       aria-expanded={picking === m}
       onclick={() => (picking = picking === m ? null : m)}
@@ -115,6 +115,6 @@
       <ModelMark model={m} color={mv.color(m)} shape={mv.shape(m)} />
     </button>
   {:else}
-    <span class="grid size-5 place-items-center"><ModelMark model={m} color={mv.color(m)} shape={mv.shape(m)} /></span>
+    <span class="grid size-[17px] place-items-center"><ModelMark model={m} color={mv.color(m)} shape={mv.shape(m)} /></span>
   {/if}
 {/snippet}

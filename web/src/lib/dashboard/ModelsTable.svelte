@@ -71,7 +71,7 @@
     <tbody>
       {#each shown as r (r.model)}
         <tr class="border-b border-line-soft [&>td]:px-2 [&>td]:py-1 [&>td]:whitespace-nowrap">
-          <td><ModelMark model={r.model} class="mr-1.5" /><b class="font-semibold" title={modelTitle(r.model)}>{modelLabel(r.model)}</b></td>
+          <td><ModelMark model={r.model} class="relative top-px mr-[5px]" /><b class="font-semibold" title={modelTitle(r.model)}>{modelLabel(r.model)}</b></td>
           <td><span class="rounded-full px-1.5 text-[11px] font-semibold {pill[r.state] ?? 'text-dim'}">{r.state === 'stopped' ? 'idle' : r.state}</span></td>
           <td class="num text-right">{r.s?.requests ?? 0}</td>
           <td>

@@ -224,10 +224,10 @@
 
   <!-- The model's dot opens its colour and shape picker. -->
   <div class="mb-2 py-1 text-xs text-muted">
-    <div class="flex items-center gap-1.5">
+    <div class="flex items-center gap-[2px]">
       Colour and shape
       <button
-        class="grid size-[18px] translate-y-px place-items-center rounded border {picking ? 'border-primary' : 'border-transparent hover:border-line'}"
+        class="grid size-[17px] translate-y-px place-items-center rounded border {picking ? 'border-primary' : 'border-transparent hover:border-line'}"
         title="Choose colour and shape"
         aria-expanded={picking}
         onclick={() => (picking = !picking)}

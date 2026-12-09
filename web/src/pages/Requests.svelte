@@ -1253,7 +1253,7 @@
   {@const sv = c.server ? servers.get(c.server) : servers.list.find((s) => s.self)}
   <tr>
     <td colspan={visibleCols.length} class="border-b border-line-soft bg-surface px-(--cell-px) py-[3px] text-[11px] text-muted">
-      <div class="sticky left-(--cell-px) flex w-fit items-center gap-1.5 whitespace-nowrap" title="Loaded at {when(c.load.at)}">
+      <div class="sticky left-(--cell-px) flex w-fit items-center gap-[5px] whitespace-nowrap" title="Loaded at {when(c.load.at)}">
         {#if servers.many}<ServerIcon server={sv} /><span>{serverName(sv)}</span><span class="text-dim">·</span>{/if}
         <span>Model changed:</span>
         <ModelMark model={c.from} color={mv.color(c.from)} shape={mv.shape(c.from)} /><span>{mv.label(c.from)}</span>
@@ -1274,7 +1274,7 @@
   {:else if k === 'server'}
     {@const sv = serverOf(r)}
     <td class="text-muted" title={serverShow === 'icon' ? serverName(sv) : undefined}>
-      <span class="flex items-center gap-1.5 {serverShow === 'icon' ? 'justify-center' : ''}">{#if serverShow !== 'name'}<ServerIcon server={sv} />{/if}{#if serverShow !== 'icon'}{serverName(sv)}{/if}</span>
+      <span class="flex items-center gap-[5px] {serverShow === 'icon' ? 'justify-center' : ''}">{#if serverShow !== 'name'}<ServerIcon server={sv} />{/if}{#if serverShow !== 'icon'}{serverName(sv)}{/if}</span>
     </td>
   {:else if k === 'model'}
     {@const mv = modelView(r.server)}
@@ -1287,7 +1287,7 @@
         ><ModelMark model={sm} color={mv.color(sm)} shape={mv.shape(sm)} class={r.state === 'in_flight' ? 'pulse' : ''} /></td
       >
     {:else}
-      <td><ModelMark model={sm} color={mv.color(sm)} shape={mv.shape(sm)} class="mr-1.5 {r.state === 'in_flight' ? 'pulse' : ''}" title={state || undefined} /><span title={mtitle}>{mv.requested(r.model) || '–'}</span></td>
+      <td><ModelMark model={sm} color={mv.color(sm)} shape={mv.shape(sm)} class="relative top-px mr-[5px] {r.state === 'in_flight' ? 'pulse' : ''}" title={state || undefined} /><span title={mtitle}>{mv.requested(r.model) || '–'}</span></td>
     {/if}
   {:else if k === 'status'}<td><StatusPill row={r} waiting={!!flight && !flight.firstTokenAt} /></td>
   {:else if k === 'source'}

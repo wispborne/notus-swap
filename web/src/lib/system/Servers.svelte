@@ -213,7 +213,7 @@
              otherwise, also opens the icon and colour picker. The arrow says
              it is a button. -->
         <button
-          class="-my-[3px] flex h-[22px] flex-none items-center gap-[3px] rounded-md border px-[4px] {picking === s.id
+          class="-mt-px -mb-[2px] flex h-[21px] flex-none items-center gap-[3px] rounded-md border px-[4px] {picking === s.id
             ? 'border-primary text-text'
             : 'border-line bg-panel text-muted hover:border-dim hover:text-text'}"
           title="{s.self ? 'This server' : stateWords(s)}. Click to change its icon and colour."

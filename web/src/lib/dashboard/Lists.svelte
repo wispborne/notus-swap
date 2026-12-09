@@ -42,8 +42,8 @@
   {#if kind === 'inflight'}
     {#each flights as { server, f, model } (`${server}:${f.start.id}`)}
       <a href="/notus/requests?open={server ? `${server}:${f.start.id}` : f.start.id}" class="block border-t border-line-soft py-1.5 first:border-t-0 hover:bg-hover">
-        <div class="flex items-center gap-1.5">
-          <ModelMark {model} />
+        <div class="flex items-center gap-[5px]">
+          <ModelMark {model} class="relative top-px" />
           <span class="font-mono">#{f.start.id}</span>
           <span class="truncate text-muted" title={modelTitle(model)}>{modelLabel(model)}</span>
           <span class="flex-1"></span>
@@ -57,10 +57,12 @@
     {/each}
   {:else if kind === 'swaps'}
     {#each swaps.slice(0, 30) as e}
-      <div class="flex items-center gap-2 py-0.5">
+      <div class="flex items-center gap-[8px] py-0.5">
         <span class="num text-dim">{when(e.at)}</span>
-        <ModelMark model={e.model} />
-        <span class="truncate" title={modelTitle(e.model)}>{modelLabel(e.model)}</span>
+        <span class="flex min-w-0 items-center gap-[5px]">
+          <ModelMark model={e.model} class="relative top-px" />
+          <span class="truncate" title={modelTitle(e.model)}>{modelLabel(e.model)}</span>
+        </span>
         {#if e.auto}<span class="text-[11px] text-dim" title="notus-swap started this load after the idle timeout">auto</span>{/if}
         <span class="flex-1"></span>
         <span class="num">{e.load_ms != null ? loadTime(e.load_ms) : ''}</span>
@@ -71,8 +73,8 @@
   {:else}
     {#each perToken as p}
       {@const [head, tail] = jptNames.get(modelLabel(p.model)) ?? ['', modelLabel(p.model)]}
-      <div class="my-1.5 flex items-center gap-2">
-        <ModelMark model={p.model} />
+      <div class="my-1.5 flex items-center gap-[8px]">
+        <ModelMark model={p.model} class="relative top-px -mr-[3px]" />
         <span class="flex max-w-[60%] min-w-0 flex-none" title={modelTitle(p.model)}
           >{#if head}<span class="min-w-0 truncate whitespace-pre">{head}</span>{/if}<span class="max-w-full truncate whitespace-pre {head ? 'flex-none' : ''}">{tail}</span></span
         >

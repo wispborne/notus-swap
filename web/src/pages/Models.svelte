@@ -580,9 +580,9 @@
         <tbody class="group">
           <tr class="cursor-pointer group-hover:bg-hover [&>td]:px-2 [&>td]:pt-1.5 [&>td]:whitespace-nowrap {open === key ? 'bg-hover' : ''}" onclick={() => toggle(key)}>
             <td class="max-w-[360px] {edge[m.state] ?? ''}">
-              <div class="flex items-center gap-1.5">
+              <div class="flex items-center gap-[5px]">
                 <span class="w-2.5 shrink-0 text-center text-dim">{open === key ? '▾' : '▸'}</span>
-                <ModelMark model={m.model} color={sec.mv.color(m.model)} shape={sec.mv.shape(m.model)} />
+                <ModelMark model={m.model} color={sec.mv.color(m.model)} shape={sec.mv.shape(m.model)} class="relative top-px" />
                 <b class="truncate font-semibold" title={sec.mv.title(m.model)}>{sec.mv.label(m.model)}</b>
                 {#if m.unlisted}<span class="rounded bg-line px-1 text-[10px] text-muted uppercase">unlisted</span>{/if}
                 {#if m.name && m.name !== m.model}<span class="truncate text-[11px] text-dim">{modelShow.show === 'name' ? m.model : m.name}</span>{/if}
@@ -624,9 +624,9 @@
           <tbody class="group">
             <tr class="cursor-pointer text-muted group-hover:bg-hover [&>td]:px-2 [&>td]:pt-1.5 [&>td]:whitespace-nowrap {open === key ? 'bg-hover' : ''}" onclick={() => toggle(key)}>
               <td class="max-w-[360px]">
-                <div class="flex items-center gap-1.5">
+                <div class="flex items-center gap-[5px]">
                   <span class="w-2.5 shrink-0 text-center text-dim">{open === key ? '▾' : '▸'}</span>
-                  <ModelMark model={s.model} color={sec.mv.color(s.model)} shape={sec.mv.shape(s.model)} />
+                  <ModelMark model={s.model} color={sec.mv.color(s.model)} shape={sec.mv.shape(s.model)} class="relative top-px" />
                   <span class="truncate" title={sec.mv.title(s.model)}>{sec.mv.label(s.model)}</span>
                   {@render copyId(s.model)}
                 </div>

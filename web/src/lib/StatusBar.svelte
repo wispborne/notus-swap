@@ -228,7 +228,7 @@
       {:else}
         Loaded
         {#each loaded as m}
-          <span class="flex items-center gap-1 {m.state === 'stopping' ? 'opacity-50' : ''}" title="{v.title(m.model)}
+          <span class="flex items-center gap-[4px] {m.state === 'stopping' ? 'opacity-50' : ''}" title="{v.title(m.model)}
 State: {m.state}">
             <ModelMark model={m.model} color={v.color?.(m.model)} shape={v.shape?.(m.model)} class="relative top-px {m.state === 'starting' ? 'pulse' : ''}" />
             <b class="font-semibold text-text">{v.label(m.model)}</b>
@@ -287,15 +287,14 @@ State: {m.state}">
       target={v.local ? '_blank' : undefined}
       rel={v.local ? 'noopener' : undefined}
       draggable="false"
-      class="-mx-1.5 flex items-center gap-1.5 rounded px-1.5 {v.local ? 'hover:bg-hover' : ''} {home ? 'font-bold tracking-wide text-primary' : 'font-semibold text-text'}"
+      class="-mx-1.5 flex items-center gap-[5px] rounded px-1.5 {v.local ? 'hover:bg-hover' : ''} {home ? 'font-bold tracking-wide text-primary' : 'font-semibold text-text'}"
       style:grid-row={row}
       style:grid-column={1}
       title={[d.words, !home && v.server?.url, v.local && "Open llama-swap's page"].filter(Boolean).join('\n')}
     >
-      <!-- Centred in the 15 px row, the 12 px mark would start on a half
-           pixel. 1.5 px lower puts it on whole pixels, 2 px over the capitals
-           and 3 px under the baseline. -->
-      <ServerMark server={v.server} tone={d.tone} class="relative top-[1.5px]" />
+      <!-- 1 px lower centres the 15 px mark on the capitals: 4 px over them
+           and 4 px under the baseline. -->
+      <ServerMark server={v.server} tone={d.tone} class="relative top-px" />
       {home ? appTitle.text : serverName(v.server)}
     </svelte:element>
     {#if home && !status.reachable}

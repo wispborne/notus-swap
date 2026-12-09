@@ -239,9 +239,11 @@
   <div class="mb-2 flex flex-wrap items-center gap-2">
     <span class="font-mono text-[15px] font-semibold">#{row.id}</span>
     <StatusPill {row} waiting={inFlight && !firstToken} />
-    <ModelMark model={served} color={mv.color(served)} shape={mv.shape(served)} />
-    <span title={requestModelTitle(mv, row)}>{mv.requested(row.model) || '(no model)'}</span>
-    {#if host}<span class="flex items-center gap-1 text-muted">on <ServerIcon server={servers.get(host)} />{serverName(servers.get(host))}</span>{/if}
+    <span class="flex items-center gap-[5px]">
+      <ModelMark model={served} color={mv.color(served)} shape={mv.shape(served)} />
+      <span title={requestModelTitle(mv, row)}>{mv.requested(row.model) || '(no model)'}</span>
+    </span>
+    {#if host}<span class="flex items-center gap-[5px] text-muted">on <ServerIcon server={servers.get(host)} />{serverName(servers.get(host))}</span>{/if}
     {#if row.build}<span class="font-mono text-xs text-muted" title="Server build {row.build}">{shortBuild(row.build)}</span>{/if}
     <span class="text-muted">{when(row.started_at)}</span>
     <span class="font-mono text-xs text-dim">{row.method} {row.path}</span>

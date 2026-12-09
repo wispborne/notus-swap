@@ -177,11 +177,10 @@ export function dots(label: string, stroke: string, shape: Shape = 'circle'): uP
   }
 }
 
-// The size shapes are drawn at, in CSS pixels: their 8 pixel grid at one
-// canvas pixel per grid pixel, so straight edges stay crisp. Circles are
-// 5 px, because corners and points leave less of their box filled.
-const SHAPE_PX = 8
-const CIRCLE_PX = 5
+// The size shapes are drawn at, in CSS pixels. Circles are smaller, because
+// corners and points leave less of their box filled.
+const SHAPE_PX = 10
+const CIRCLE_PX = 6
 // A crowded chart draws every point as a small dot this size instead.
 const SMALL_PX = 3
 // A chart is crowded when it shows more points than its width in CSS pixels
