@@ -154,6 +154,23 @@ func TestModelBuilds(t *testing.T) {
 	if b2.GenChange != nil {
 		t.Errorf("b2 change %v", *b2.GenChange)
 	}
+	// Every request that counts toward either speed, oldest first, pointing at its row.
+	// The short answer counts toward input speed only.
+	if len(builds.Points) != 5 {
+		t.Fatalf("points: %+v", builds.Points)
+	}
+	for i, want := range []struct {
+		row int
+		gen float64
+	}{{1, 10}, {1, 30}, {0, 50}, {0, 70}, {0, 0}} {
+		p := builds.Points[i]
+		if p.Row != want.row || p.Prompt == nil || *p.Prompt != 1000 || (want.gen == 0) != (p.Gen == nil) || p.Gen != nil && *p.Gen != want.gen {
+			t.Errorf("point %d: %+v", i, p)
+		}
+		if i > 0 && p.At < builds.Points[i-1].At {
+			t.Errorf("point %d is out of order", i)
+		}
+	}
 }
 
 // On Strata, each row has the median share of expert work done from VRAM,

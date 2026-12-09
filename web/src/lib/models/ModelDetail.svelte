@@ -14,6 +14,7 @@
   import { capWords, engineTitle, engineWords, type ModelProps } from './caps'
   import { cmdDiff, cmdLine, shortPaths, showValue, type Change } from './cmdDiff'
   import SpeedFilterPanel from './SpeedFilterPanel.svelte'
+  import SpeedHistory, { type SpeedPoint } from './SpeedHistory.svelte'
   import { loadSpeedFilter, sameFilter, type SpeedFilter } from './speedFilter'
   import type { DetailTab } from './tabs'
 
@@ -61,6 +62,7 @@
     requests: number
     gen_counted: number
     prompt_counted: number
+    points?: SpeedPoint[]
   }
 
   // A model no longer in the config has no log to show.
@@ -103,7 +105,7 @@
   let asked = 0
   $effect(() => {
     const m = name
-    const q = preview ? `?filter=${encodeURIComponent(preview)}` : ''
+    const q = `?points=1${preview ? `&filter=${encodeURIComponent(preview)}` : ''}`
     const n = ++asked
     const t = setTimeout(
       () =>
@@ -183,6 +185,27 @@
     const before = rows[i + 1]?.cmd_hash
     if (!now || !before || now === before || !cmds[now] || !cmds[before]) return []
     return cmdDiff(cmds[before], cmds[now])
+  }
+
+  // For the chart: a row's build and command as "b11146 #3", and what
+  // changed from one row to another.
+  function rowLabel(i: number) {
+    const b = rows[i]
+    if (!b) return ''
+    return `${b.build ? shortBuild(b.build) : 'unknown build'} ${b.cmd_hash ? `#${cmdNumber.get(b.cmd_hash)}` : ''}`.trim()
+  }
+  function rowChange(from: number, to: number) {
+    const a = rows[from]
+    const b = rows[to]
+    if (!a || !b) return ''
+    const out: string[] = []
+    if (a.build !== b.build) out.push(`build ${a.build ? shortBuild(a.build) : 'unknown'} → ${b.build ? shortBuild(b.build) : 'unknown'}`)
+    if (a.cmd_hash !== b.cmd_hash) {
+      const diff = a.cmd_hash && b.cmd_hash && cmds[a.cmd_hash] && cmds[b.cmd_hash] ? cmdDiff(cmds[a.cmd_hash], cmds[b.cmd_hash]) : []
+      const name = (h: string) => (h ? `#${cmdNumber.get(h)}` : 'unknown')
+      out.push(`settings ${name(a.cmd_hash)} → ${name(b.cmd_hash)}${diff.length ? ` (${diff.map(changeText).join(', ')})` : ''}`)
+    }
+    return out.join(', ') || 'no change'
   }
 
   const speedCols = [
@@ -298,6 +321,9 @@
     {:else if !rows.length}
       <div class="text-xs text-muted">No finished requests for this model yet.</div>
     {:else}
+      {#if builds.points?.length}
+        <SpeedHistory {model} {server} {rows} points={builds.points} label={rowLabel} describe={rowChange} />
+      {/if}
       <table class="text-[12.5px] [&_td]:py-0.5 [&_td]:pr-5 [&_td]:whitespace-nowrap [&_th]:pr-5 [&_th]:pb-1 [&_th]:text-left [&_th]:font-normal [&_th]:text-muted">
         <thead>
           <tr>

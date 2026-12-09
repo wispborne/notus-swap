@@ -509,6 +509,8 @@ func (a *API) mcpModelSpeeds(ctx context.Context, req *mcp.CallToolRequest, in m
 	if err != nil {
 		return nil, nil, err
 	}
+	// One entry per request would fill an agent's context.
+	builds.Points = nil
 	var hashes []string
 	for _, b := range builds.Rows {
 		if b.CmdHash != "" && !slices.Contains(hashes, b.CmdHash) {

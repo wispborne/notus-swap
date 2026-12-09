@@ -155,7 +155,7 @@ Returns `{"stats": [...], "props": {...}}`. `stats` has each model's request cou
 |---|---|
 | `GET /notus/api/models/{model}/events?limit=N` | The model's state changes, newest first: `at`, `from`, `to`, and `load_ms` when a load finished. |
 | `GET /notus/api/model-events?since=&until=` | Every model's state changes between two times in unix ms, oldest first, with `model` and the same fields. `until` defaults to now; without `since` the list starts at the oldest change. `auto` is set on the steps of a load notus-swap started itself. |
-| `GET /notus/api/models/{model}/builds` | The model's speeds on each llama.cpp build and launch command, with each command's arguments. For Strata, each row's `experts_in_vram` is the median share of expert work done from the VRAM cache, and its commands end with the engine's settings as `--strata.<name>=<value>`. |
+| `GET /notus/api/models/{model}/builds` | The model's speeds on each llama.cpp build and launch command, with each command's arguments. For Strata, each row's `experts_in_vram` is the median share of expert work done from the VRAM cache, and its commands end with the engine's settings as `--strata.<name>=<value>`. With `points=1`, `points` lists each request that counts toward a speed, oldest first: `id`, `at` (start, unix ms), `row` (its index in `rows`), and `gen` and `prompt`, each only when it counts toward that speed. |
 | `GET /notus/api/speed-filter` | Which requests count toward speeds. |
 
 Speeds are medians over requests that count. By default that means at least 128 output tokens for output speed, at least 2,048 new prompt tokens for prompt speed, and no other request running alongside.

@@ -282,6 +282,19 @@ type Builds struct {
 	Requests      int `json:"requests"`
 	GenCounted    int `json:"gen_counted"`
 	PromptCounted int `json:"prompt_counted"`
+	// Points are the requests that count toward either speed, oldest first,
+	// for the Speed tab's chart. The API sends them only when asked.
+	Points []SpeedPoint `json:"points,omitempty"`
+}
+
+// SpeedPoint is one request that counts toward a model's speeds.
+type SpeedPoint struct {
+	ID  int64 `json:"id"`
+	At  int64 `json:"at"`  // when it started, unix ms
+	Row int   `json:"row"` // its build and command, as an index into Builds.Rows
+	// Each speed, only when the request counts toward it.
+	Gen    *float64 `json:"gen,omitempty"`
+	Prompt *float64 `json:"prompt,omitempty"`
 }
 
 // ModelBuilds lists a model's finished requests grouped by server build and
@@ -302,6 +315,11 @@ func (s *Store) ModelBuilds(ctx context.Context, names []string, f SpeedFilter) 
 	at := map[key]int{}
 	clients := map[string]int{}
 	var current key
+	type point struct {
+		SpeedPoint
+		k key
+	}
+	var points []point
 	for _, r := range reqs {
 		k := key{r.build, r.cmd}
 		i, ok := at[k]
@@ -313,7 +331,9 @@ func (s *Store) ModelBuilds(ctx context.Context, names []string, f SpeedFilter) 
 		b := &out.Rows[i]
 		b.Requests++
 		b.FirstUsed, b.LastUsed = min(b.FirstUsed, r.started), max(b.LastUsed, r.started)
+		p := point{SpeedPoint{ID: r.id, At: r.started}, k}
 		if f.countsGen(r) {
+			p.Gen = r.genPS
 			b.gen.add(genKind(r), *r.genPS)
 			out.GenCounted++
 			if r.vram != nil {
@@ -321,8 +341,12 @@ func (s *Store) ModelBuilds(ctx context.Context, names []string, f SpeedFilter) 
 			}
 		}
 		if f.countsPrompt(r) {
+			p.Prompt = r.promptPS
 			b.prompt.add(promptKind(r), *r.promptPS)
 			out.PromptCounted++
+		}
+		if p.Gen != nil || p.Prompt != nil {
+			points = append(points, p)
 		}
 		if r.hasSpeeds() {
 			current = k
@@ -344,6 +368,17 @@ func (s *Store) ModelBuilds(ctx context.Context, names []string, f SpeedFilter) 
 			b.GenChange, b.GenCompared = compareKinds(b.gen, older.gen)
 			b.PromptChange, b.PromptCompared = compareKinds(b.prompt, older.prompt)
 		}
+	}
+	// Requests are read in ID order, which is nearly but not quite the order they started in.
+	slices.SortStableFunc(points, func(a, b point) int { return cmp.Compare(a.At, b.At) })
+	row := map[key]int{}
+	for i, b := range out.Rows {
+		row[key{b.Build, b.CmdHash}] = i
+	}
+	out.Points = make([]SpeedPoint, len(points))
+	for i, p := range points {
+		p.Row = row[p.k]
+		out.Points[i] = p.SpeedPoint
 	}
 	for name, n := range clients {
 		out.Clients = append(out.Clients, ClientCount{name, n})
