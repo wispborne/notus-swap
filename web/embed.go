@@ -19,14 +19,21 @@ import (
 //go:embed all:dist
 var dist embed.FS
 
-// Handler serves the frontend under /notus/. Paths without a file extension
-// get index.html, so the app's own page URLs (/notus/requests) load on refresh.
+// Handler serves the frontend under /notus/. Any path that isn't a built
+// file gets index.html, so the app's own page URLs (/notus/requests) load on
+// refresh. That includes paths with a dot, such as a model page named
+// /notus/models/qwen3.5-27b. A missing file under assets/ is still a 404, so
+// a page asking for an old script gets an error, not HTML.
 func Handler() http.Handler {
 	root, _ := fs.Sub(dist, "dist")
+	return handler(root)
+}
+
+func handler(root fs.FS) http.Handler {
 	files := http.FileServerFS(root)
 	return http.StripPrefix("/notus", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/")
-		if p == "" || path.Ext(p) == "" {
+		if p == "" || !strings.HasPrefix(p, "assets/") && !isFile(root, p) {
 			index, err := fs.ReadFile(root, "index.html")
 			if err != nil {
 				http.Error(w, "The web UI was not built into this binary. Run npm run build in web/ before go build.", http.StatusNotFound)
@@ -50,6 +57,12 @@ func Handler() http.Handler {
 		}
 		files.ServeHTTP(w, r)
 	}))
+}
+
+// isFile reports whether p names a file in root, not a folder.
+func isFile(root fs.FS, p string) bool {
+	info, err := fs.Stat(root, p)
+	return err == nil && !info.IsDir()
 }
 
 // gzipped caches each asset's compressed bytes by path.
