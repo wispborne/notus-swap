@@ -2,6 +2,7 @@
   import { fixed } from '../format'
   import MarkPicker from '../MarkPicker.svelte'
   import ModelMark from '../ModelMark.svelte'
+  import PromptCache from './PromptCache.svelte'
   import { modelShow } from '../modelNames.svelte'
   import { modelView } from '../servers.svelte'
   import type { RunningModel } from '../status.svelte'
@@ -43,6 +44,7 @@
   <div class="py-1 text-xs text-muted" title={engineTitle(props.engine)}>
     Strata engine{props.build ? ` ${props.build.replace(/^Strata\s*/, '')}` : ''}: <span class="text-text">{engineWords(props.engine).join(', ')}</span>.
   </div>
+  <PromptCache {model} {server} ready={known?.state === 'ready'} />
 {/if}
 
 <!-- The model's dot opens its colour and shape picker. -->

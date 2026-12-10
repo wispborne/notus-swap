@@ -18,6 +18,7 @@ func (a *API) registerModels(r *router) {
 	r.handle("GET /notus/api/model-events", "Every model's state changes in a time span, oldest first. Query: since and until (unix ms; until defaults to now).", a.allModelEvents)
 	r.handle("GET /notus/api/models/{model}/builds", "A model's speeds on each llama.cpp build and command. Query: filter (a speed filter as JSON), points=1 (add each counted request's speeds).", a.modelBuilds)
 	r.handle("GET /notus/api/models/{model}/history", "One short entry per finished, failed or cancelled request of a model, oldest first, with the builds they ran on. Query: since (unix ms).", a.modelHistory)
+	r.handle("GET /notus/api/models/{model}/cache", "A Strata model's prompt cache now: each slot, the conversations kept in RAM, and the prompt tokens reused since it started. 409 while the model isn't ready.", a.modelCache)
 	r.handle("GET /notus/api/speed-filter", "Which requests count toward speeds, and the default.", a.getSpeedFilter)
 	r.handle("PUT /notus/api/speed-filter", "Save which requests count toward speeds.", a.putSpeedFilter)
 	r.handle("POST /notus/api/models/unload", "Unload every model.", a.unloadAll)
@@ -78,6 +79,27 @@ func (a *API) allModelEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, evs)
+}
+
+// modelCache: GET /notus/api/models/{model}/cache. Read from Strata's
+// /metrics each time. Asking a model that isn't loaded would load it, so a
+// model that isn't ready gets a 409.
+func (a *API) modelCache(w http.ResponseWriter, r *http.Request) {
+	id := a.modelID(r.PathValue("model"))
+	if a.LlamaSwap == nil || !a.LlamaSwap.Ready(id) {
+		http.Error(w, "The model isn't loaded", http.StatusConflict)
+		return
+	}
+	s, err := a.LlamaSwap.FetchStrata(r.Context(), id)
+	if err != nil {
+		http.Error(w, "Couldn't read the prompt cache: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	if s.Cache == nil {
+		http.Error(w, "This Strata version doesn't report its prompt cache", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, s.Cache)
 }
 
 // msParam reads a query value in unix milliseconds, or def when it is empty.

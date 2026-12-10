@@ -313,3 +313,45 @@ func TestAllExpertsInVRAM(t *testing.T) {
 		}
 	}
 }
+
+func TestParseStrataCache(t *testing.T) {
+	// Trimmed from Strata 0.1.77's /metrics with --parallel 2 and a 3000 MiB
+	// conversation cache.
+	body := `{"engine": {"version": "0.1.77", "conversation_cache_mib": 3000, "conversation_cache_slots": 4,
+		"conversation_cache_min_tokens": 8192},
+		"live": {"state": "reading", "parallel": 2, "slots": [{"slot": 0, "state": "idle", "held_tokens": 139447},
+			{"slot": 1, "state": "reading", "prompt_tokens": 103509, "prompt_read": 83822, "generated": 0, "elapsed_s": 18.7, "tok_s": null}]},
+		"requests": [],
+		"conversation_cache": {"enabled": true, "budget_mib": 3000, "slots": 4, "parked": 1, "bytes": 2945530288,
+			"evictions": 80, "parks": 208, "restores": 96, "last_event": "parked", "last_tokens": 138237,
+			"last_at": 1796913452.42, "refused": {"short": 133, "budget": 40, "ram_floor": 41}, "refused_total": 214,
+			"last_refused": "ram_floor", "disk_on": false, "disk_files": 0, "disk_mib": 0.0, "disk_cap_mib": 0.0,
+			"requests": 500, "requests_reused": 422, "reused_tokens": 89837044, "prompt_tokens": 94611541},
+		"totals": {"since": 1796816183.95, "requests": 1219, "prompt_tokens": 94611541, "reused": 89837044}}`
+	s, err := parseStrata(strings.NewReader(body))
+	if err != nil || s.Cache == nil {
+		t.Fatalf("got %+v, %v", s, err)
+	}
+	c := s.Cache
+	if len(c.Slots) != 2 || *c.Slots[0].HeldTokens != 139447 || c.Slots[1].State != "reading" || *c.Slots[1].PromptRead != 83822 {
+		t.Errorf("slots: %+v", c.Slots)
+	}
+	v := c.Conversations
+	if v == nil || *v.BudgetMiB != 3000 || *v.MaxParked != 4 || *v.MinTokens != 8192 || v.Parks != 208 ||
+		v.Restores != 96 || v.Evictions != 80 || v.Refused["ram_floor"] != 41 || *v.LastEvent != "parked" || v.RequestsReused != 422 {
+		t.Errorf("conversations: %+v", v)
+	}
+	if c.Totals == nil || c.Totals.Reused != 89837044 || c.Totals.Requests != 1219 {
+		t.Errorf("totals: %+v", c.Totals)
+	}
+	b, _ := json.Marshal(c)
+	if strings.Contains(string(b), `"slots":4`) || !strings.Contains(string(b), `"max_parked":4`) {
+		t.Errorf("JSON: %s", b)
+	}
+
+	// An older Strata without these blocks: no cache.
+	s, _ = parseStrata(strings.NewReader(`{"engine": {"version": "0.1.54"}, "live": {"state": "idle"}}`))
+	if s.Cache != nil {
+		t.Errorf("got %+v", s.Cache)
+	}
+}

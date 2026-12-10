@@ -19,6 +19,85 @@ type Strata struct {
 	// Requests is the newest finished requests, newest first. Strata keeps
 	// the last 12 in /metrics.
 	Requests []StrataRequest
+	// Cache is the prompt cache now: each slot, and the conversations kept
+	// in RAM. Nil when Strata didn't report it.
+	Cache *StrataCache
+}
+
+// StrataCache is what Strata keeps of earlier prompts, for the model
+// detail. Each slot keeps the last conversation it ran, so the next turn of
+// that conversation only reads its new tokens. The conversation cache keeps
+// more of them in RAM ("parked") and puts one back into a slot when its
+// conversation continues.
+type StrataCache struct {
+	Slots []StrataSlot `json:"slots"`
+	// Conversations is nil when the engine reported no conversation cache.
+	Conversations *StrataConversations `json:"conversations,omitempty"`
+	// Totals since the engine started.
+	Totals *StrataTotals `json:"totals,omitempty"`
+}
+
+// StrataSlot is one of Strata's slots, from live.slots in its /metrics.
+type StrataSlot struct {
+	Slot int `json:"slot"`
+	// State is "idle", "reading" (the prompt) or "generating".
+	State string `json:"state"`
+	// HeldTokens is the tokens an idle slot keeps for its conversation's
+	// next turn.
+	HeldTokens *int64 `json:"held_tokens,omitempty"`
+	// PromptTokens, PromptRead and Generated describe the request a busy
+	// slot runs. PromptRead is only sent while it reads.
+	PromptTokens *int64 `json:"prompt_tokens,omitempty"`
+	PromptRead   *int64 `json:"prompt_read,omitempty"`
+	Generated    *int64 `json:"generated,omitempty"`
+}
+
+// StrataConversations is Strata's conversation cache, from
+// conversation_cache in its /metrics. Strata counts the events from its
+// engine's log since the engine started.
+type StrataConversations struct {
+	Enabled   bool   `json:"enabled"`
+	BudgetMiB *int64 `json:"budget_mib"`
+	// MaxParked is how many conversations it keeps at most.
+	MaxParked *int64 `json:"max_parked"`
+	// MinTokens is the shortest conversation it keeps.
+	MinTokens *int64 `json:"min_tokens,omitempty"`
+	// Parked and Bytes are from the engine's last park or put-back.
+	Parked int64 `json:"parked"`
+	Bytes  int64 `json:"bytes"`
+	// Parks, Restores and Evictions count conversations kept, put back into
+	// a slot, and dropped to make room.
+	Parks     int64 `json:"parks"`
+	Restores  int64 `json:"restores"`
+	Evictions int64 `json:"evictions"`
+	// Refused counts conversations not kept, by Strata's reason: "short",
+	// "budget", "ram_floor" and others.
+	Refused map[string]int64 `json:"refused"`
+	// LastEvent is "parked", "restored" or "restored from disk", for
+	// LastTokens tokens at LastAt (unix seconds).
+	LastEvent  *string  `json:"last_event"`
+	LastTokens *int64   `json:"last_tokens"`
+	LastAt     *float64 `json:"last_at"`
+	// The disk layer, when it is on.
+	DiskOn     bool    `json:"disk_on"`
+	DiskFiles  int64   `json:"disk_files"`
+	DiskMiB    float64 `json:"disk_mib"`
+	DiskCapMiB float64 `json:"disk_cap_mib"`
+	// Requests is the requests Strata keeps a record of (up to 500), and
+	// RequestsReused those that reused any of their prompt.
+	Requests       int64 `json:"requests"`
+	RequestsReused int64 `json:"requests_reused"`
+}
+
+// StrataTotals is Strata's totals since its engine started.
+type StrataTotals struct {
+	// Since is when the engine started, unix seconds.
+	Since        float64 `json:"since"`
+	Requests     int64   `json:"requests"`
+	PromptTokens int64   `json:"prompt_tokens"`
+	// Reused is the prompt tokens taken from a slot or the conversation
+	// cache instead of being read.
+	Reused int64 `json:"reused"`
 }
 
 // StrataRequest is Strata's record of one finished request. Fields Strata
@@ -60,6 +139,15 @@ func parseStrata(r io.Reader) (Strata, error) {
 	var x struct {
 		Engine   map[string]any  `json:"engine"`
 		Requests []StrataRequest `json:"requests"`
+		Live     struct {
+			Slots []StrataSlot `json:"slots"`
+		} `json:"live"`
+		Conversations *struct {
+			StrataConversations
+			// Strata's names, which are less clear than ours.
+			Slots *int64 `json:"slots"`
+		} `json:"conversation_cache"`
+		Totals *StrataTotals `json:"totals"`
 	}
 	if err := json.NewDecoder(r).Decode(&x); err != nil {
 		return Strata{}, fmt.Errorf("reading Strata's /metrics: %w", err)
@@ -67,7 +155,26 @@ func parseStrata(r io.Reader) (Strata, error) {
 	if x.Engine == nil {
 		return Strata{}, fmt.Errorf("/metrics isn't Strata's")
 	}
-	return Strata{Engine: x.Engine, Requests: x.Requests}, nil
+	s := Strata{Engine: x.Engine, Requests: x.Requests}
+	if x.Live.Slots != nil || x.Conversations != nil || x.Totals != nil {
+		s.Cache = &StrataCache{Slots: x.Live.Slots, Totals: x.Totals}
+		if s.Cache.Slots == nil {
+			s.Cache.Slots = []StrataSlot{}
+		}
+		if c := x.Conversations; c != nil {
+			conv := c.StrataConversations
+			conv.MaxParked = c.Slots
+			if n, ok := x.Engine["conversation_cache_min_tokens"].(float64); ok {
+				m := int64(n)
+				conv.MinTokens = &m
+			}
+			if conv.Refused == nil {
+				conv.Refused = map[string]int64{}
+			}
+			s.Cache.Conversations = &conv
+		}
+	}
+	return s, nil
 }
 
 // Loaded reports whether the engine has loaded. Before then, Strata reports
