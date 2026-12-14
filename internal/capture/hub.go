@@ -195,6 +195,24 @@ func (h *Hub) Count() int {
 	return len(h.flights)
 }
 
+// CountByModel counts the requests in flight for each model, by the name
+// each request gave: its model ID when known, otherwise the name it sent,
+// which may be an alias. Unlike InFlight it builds no snapshots, so it is
+// cheap enough for the status poll.
+func (h *Hub) CountByModel() map[string]int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := map[string]int{}
+	for _, f := range h.flights {
+		name := f.start.ModelID
+		if name == "" {
+			name = f.start.Model
+		}
+		out[name]++
+	}
+	return out
+}
+
 // Works lists the requests in flight, with when the server was first seen
 // working on each.
 func (h *Hub) Works() []store.Work {

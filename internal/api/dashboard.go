@@ -24,6 +24,10 @@ type Status struct {
 	// card whose sensor reads the whole CPU socket (that is CPU power).
 	TotalWatts *float64 `json:"total_watts"`
 	InFlight   int      `json:"in_flight"`
+	// InFlightByModel counts the requests in flight for each model, by model
+	// ID. Models with none are left out, and so are hidden models while
+	// hidden, so the counts can add up to less than InFlight.
+	InFlightByModel map[string]int `json:"in_flight_by_model"`
 	CPUWatts   *float64 `json:"cpu_watts"`
 	CPUSource  string   `json:"cpu_source,omitempty"` // "rapl" or "ppt"
 	CPUProblem string   `json:"cpu_problem,omitempty"`
@@ -69,6 +73,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	for i, m := range s.LlamaSwap.Known {
 		known[i] = m.Model
 	}
+	s.InFlightByModel = a.inFlightByModel(s.Privacy)
 	s.ModelColors = a.statusColors(r.Context(), known, s.Privacy)
 	s.ModelMarks = a.statusMarks(r.Context(), s.Privacy)
 	if a.Peers != nil {
@@ -84,6 +89,20 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, s)
+}
+
+// inFlightByModel is the in_flight_by_model for the status poll: the hub's
+// counts with aliases turned into model IDs, without hidden models while
+// they are hidden.
+func (a *API) inFlightByModel(p Privacy) map[string]int {
+	out := map[string]int{}
+	visible := a.visible(p)
+	for name, n := range a.Hub.CountByModel() {
+		if visible(name) {
+			out[a.modelID(name)] += n
+		}
+	}
+	return out
 }
 
 var ranges = map[string]time.Duration{

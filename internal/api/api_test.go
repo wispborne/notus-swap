@@ -256,6 +256,10 @@ func TestLiveFeedListAndDetail(t *testing.T) {
 	if st2.Privacy.ShowHidden || len(st2.Privacy.HiddenModels) != 0 {
 		t.Errorf("default privacy: %+v", st2.Privacy)
 	}
+	// An empty object, not null, while nothing is in flight.
+	if st2.InFlightByModel == nil || len(st2.InFlightByModel) != 0 {
+		t.Errorf("in_flight_by_model with nothing in flight: %v", st2.InFlightByModel)
+	}
 	for key, body := range map[string]string{"hidden_models": `["qwen"]`, "show_hidden": `true`} {
 		put, _ := http.NewRequest("PUT", srv.URL+"/notus/api/settings/"+key, strings.NewReader(body))
 		if resp, err := http.DefaultClient.Do(put); err != nil || resp.StatusCode != 204 {
