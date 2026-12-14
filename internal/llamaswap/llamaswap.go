@@ -62,6 +62,11 @@ type Monitor struct {
 	mu     sync.Mutex
 	status Status
 	states map[string]string
+	// lost is the model states when the feed last dropped, and lostAt when.
+	// The first list after reconnecting compares against them, so models
+	// that llama-swap's restart unloaded still get a "stopped" event.
+	lost   map[string]string
+	lostAt time.Time
 }
 
 func NewMonitor(base *url.URL) *Monitor {
@@ -81,6 +86,9 @@ func (m *Monitor) Run(ctx context.Context, retry time.Duration) {
 		err := m.follow(ctx)
 		m.mu.Lock()
 		m.status = Status{Models: []Model{}, Known: m.status.Known, Error: err.Error(), CheckedAt: time.Now().UnixMilli()}
+		if m.states != nil {
+			m.lost, m.lostAt = m.states, time.Now()
+		}
 		m.states = nil // the next model list is a fresh baseline
 		m.mu.Unlock()
 		select {
@@ -160,8 +168,32 @@ func (m *Monitor) update(list []apiModel, now time.Time) {
 
 	m.mu.Lock()
 	prev := m.states
+	lost, lostAt := m.lost, m.lostAt
+	if prev == nil {
+		m.lost = nil
+	}
 	m.states, m.status = states, s
 	m.mu.Unlock()
+
+	// The first list after the feed dropped: a model that was loaded then and
+	// is now stopped or starting again was unloaded while the feed was down,
+	// almost always because llama-swap restarted. Its unload is recorded at
+	// the time the feed dropped. A model starting now gets a load from now,
+	// so the load is timed.
+	if prev == nil && lost != nil && m.OnTransition != nil {
+		for id, to := range states {
+			was, ok := lost[id]
+			if !ok || (to != "stopped" && to != "starting") || was == to {
+				continue
+			}
+			if was != "stopped" {
+				m.OnTransition(Transition{Model: id, From: was, To: "stopped", At: lostAt})
+			}
+			if to == "starting" {
+				m.OnTransition(Transition{Model: id, From: "stopped", To: "starting", At: now})
+			}
+		}
+	}
 
 	for id, to := range states {
 		from, ok := prev[id]

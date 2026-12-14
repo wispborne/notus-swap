@@ -205,15 +205,22 @@
         evs = []
       }
       if (seq !== loadSeqs[server]) return
-      loads = { ...loads, [server]: evs.filter((e) => e.to === 'ready' && e.load_ms != null) }
+      loads = { ...loads, [server]: evs.filter((e) => (e.to === 'ready' && e.load_ms != null) || unloaded(e)) }
     }, wait)
   }
+
+  const unloaded = (e: ModelEvent) => e.to === 'stopping' || e.to === 'stopped' || e.to === 'shutdown'
 
   // A line under a request marks where its server had loaded a different
   // model than the request before it on that server used. Only a load that
   // started after the earlier request started, and was ready before this
   // one ended, counts. So two models loaded side by side get no lines.
-  type ModelChange = { server: string; from: string; to: string; load: ModelEvent }
+  // `kind` is `alongside` when the earlier model was not unloaded before the
+  // new one was ready, so the new model was loaded next to it, not in its
+  // place. It is `reloaded` when both requests used the same model and it
+  // loaded again after the earlier request finished, such as after
+  // llama-swap restarted.
+  type ModelChange = { server: string; from: string; to: string; load: ModelEvent; kind: 'changed' | 'alongside' | 'reloaded' }
   const changes = $derived.by(() => {
     const out = new Map<string, ModelChange>()
     const byServer = new Map<string, Summary[]>()
@@ -231,10 +238,16 @@
         const cur = list[i]
         const from = mv.id(servedModel(prev))
         const to = mv.id(servedModel(cur))
-        if (!from || !to || from === to) continue
+        if (!from || !to) continue
+        const same = from === to
+        // For the same model, the load must start after the earlier request
+        // finished, or it is the load that request itself waited for.
+        const after = same ? (prev.finished_at ?? Infinity) : prev.started_at
         const end = cur.finished_at ?? Infinity
-        const load = evs.findLast((e) => mv.id(e.model) === to && e.at - e.load_ms! >= prev.started_at && e.at <= end)
-        if (load) out.set(rk(cur), { server: s, from, to, load })
+        const load = evs.findLast((e) => e.to === 'ready' && mv.id(e.model) === to && e.at - e.load_ms! >= after && e.at <= end)
+        if (!load) continue
+        const kept = !same && !evs.some((e) => unloaded(e) && mv.id(e.model) === from && e.at >= prev.started_at && e.at <= load.at)
+        out.set(rk(cur), { server: s, from, to, load, kind: same ? 'reloaded' : kept ? 'alongside' : 'changed' })
       }
     }
     return out
@@ -1278,13 +1291,27 @@
     <td colspan={visibleCols.length} class="border-b border-line-soft bg-surface px-(--cell-px) py-[3px] text-[11px] text-muted">
       <div class="sticky left-(--cell-px) flex w-fit items-center gap-[5px] whitespace-nowrap" title="Loaded at {when(c.load.at)}">
         {#if servers.many}<ServerIcon server={sv} /><span>{serverName(sv)}</span><span class="text-dim">·</span>{/if}
-        <span>Model changed:</span>
-        <ModelMark model={c.from} color={mv.color(c.from)} shape={mv.shape(c.from)} /><span>{mv.label(c.from)}</span>
-        <!-- An arrow pointing right, on a 7 by 7 pixel grid. -->
-        <svg viewBox="0 0 7 7" class="block size-[7px] text-dim" fill="currentColor" shape-rendering="crispEdges" aria-label="to"><path d="M0 3h4V1h1v1h1v1h1v1H6v1H5v1H4V4H0z" /></svg>
-        <ModelMark model={c.to} color={mv.color(c.to)} shape={mv.shape(c.to)} /><span class="text-text">{mv.label(c.to)}</span>
-        <span class="text-dim">·</span>
-        <span>loaded in {duration(c.load.load_ms)}{c.load.auto ? ' (default model)' : ''}</span>
+        {#if c.kind === 'reloaded'}
+          <span>Model reloaded:</span>
+          <ModelMark model={c.to} color={mv.color(c.to)} shape={mv.shape(c.to)} /><span class="text-text">{mv.label(c.to)}</span>
+          <span class="text-dim">·</span>
+          <span>loaded in {duration(c.load.load_ms)}{c.load.auto ? ' (default model)' : ''}</span>
+        {:else if c.kind === 'alongside'}
+          <span>Model loaded:</span>
+          <ModelMark model={c.to} color={mv.color(c.to)} shape={mv.shape(c.to)} /><span class="text-text">{mv.label(c.to)}</span>
+          <span class="text-dim">·</span>
+          <span>loaded in {duration(c.load.load_ms)}{c.load.auto ? ' (default model)' : ''}</span>
+          <span class="text-dim">·</span>
+          <ModelMark model={c.from} color={mv.color(c.from)} shape={mv.shape(c.from)} /><span>{mv.label(c.from)} still loaded</span>
+        {:else}
+          <span>Model changed:</span>
+          <ModelMark model={c.from} color={mv.color(c.from)} shape={mv.shape(c.from)} /><span>{mv.label(c.from)}</span>
+          <!-- An arrow pointing right, on a 7 by 7 pixel grid. -->
+          <svg viewBox="0 0 7 7" class="block size-[7px] text-dim" fill="currentColor" shape-rendering="crispEdges" aria-label="to"><path d="M0 3h4V1h1v1h1v1h1v1H6v1H5v1H4V4H0z" /></svg>
+          <ModelMark model={c.to} color={mv.color(c.to)} shape={mv.shape(c.to)} /><span class="text-text">{mv.label(c.to)}</span>
+          <span class="text-dim">·</span>
+          <span>loaded in {duration(c.load.load_ms)}{c.load.auto ? ' (default model)' : ''}</span>
+        {/if}
       </div>
     </td>
   </tr>

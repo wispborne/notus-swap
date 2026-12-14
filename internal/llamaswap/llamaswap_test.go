@@ -94,6 +94,56 @@ func TestFollowsModelStates(t *testing.T) {
 	waitFor(t, func() bool { return !m.Status().Up })
 }
 
+// A llama-swap restart drops the feed and unloads every model. The first list
+// after reconnecting records those unloads, dated when the feed dropped.
+func TestRestartRecordsUnloads(t *testing.T) {
+	var mu sync.Mutex
+	conns := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		conns++
+		n := conns
+		mu.Unlock()
+		switch n {
+		case 1:
+			send(w, "modelStatus", models("ready", "stopped"))
+		case 2:
+			send(w, "modelStatus", models("stopped", "starting"))
+			<-r.Context().Done()
+		default:
+			<-r.Context().Done()
+		}
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	m := NewMonitor(u)
+	var seen []Transition
+	m.OnTransition = func(tr Transition) {
+		mu.Lock()
+		seen = append(seen, tr)
+		mu.Unlock()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	start := time.Now()
+	go m.Run(ctx, 50*time.Millisecond)
+
+	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return conns >= 2 && m.Status().Up })
+	mu.Lock()
+	defer mu.Unlock()
+	got := map[string]Transition{}
+	for _, tr := range seen {
+		got[tr.Model+":"+tr.From+">"+tr.To] = tr
+	}
+	stop, ok := got["qwen:ready>stopped"]
+	if _, loads := got["embed:stopped>starting"]; len(seen) != 2 || !ok || !loads {
+		t.Fatalf("transitions %+v, want qwen ready>stopped and embed stopped>starting", seen)
+	}
+	if stop.At.Before(start) || stop.At.After(time.Now()) {
+		t.Errorf("unload dated %v", stop.At)
+	}
+}
+
 func TestAPIKeyNeeded(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
