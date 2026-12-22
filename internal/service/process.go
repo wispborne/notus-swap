@@ -59,7 +59,15 @@ func (p *Process) Run(ctx context.Context) {
 	}
 }
 
-func (p *Process) running() []int { return proc.Under(p.Bin) }
+// running lists the PIDs of every llama-swap started from Bin. Without a
+// Bin there are none: an empty path would match every program in the current
+// folder, and Stop would end them.
+func (p *Process) running() []int {
+	if p.Bin == "" {
+		return nil
+	}
+	return proc.Under(p.Bin)
+}
 
 func (p *Process) State(ctx context.Context) (string, error) {
 	p.mu.Lock()

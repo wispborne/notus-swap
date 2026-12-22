@@ -23,6 +23,7 @@ import (
 
 	"github.com/wispborne/notus-swap/internal/api"
 	"github.com/wispborne/notus-swap/internal/autoload"
+	"github.com/wispborne/notus-swap/internal/autostart"
 	"github.com/wispborne/notus-swap/internal/awake"
 	"github.com/wispborne/notus-swap/internal/capture"
 	"github.com/wispborne/notus-swap/internal/gpu"
@@ -46,6 +47,24 @@ import (
 var version = "dev"
 
 func main() {
+	exe, err := ownPath()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "finding notus-swap's own binary:", err)
+		os.Exit(1)
+	}
+	// "Start with Windows" runs notus-swap with only -startup. This comes
+	// first, because the flags read their defaults from the environment.
+	if len(os.Args) == 2 && os.Args[1] == "-startup" {
+		args, err := loadStartup(exe, os.Args)
+		if err != nil {
+			text := "notus-swap can't read the settings it starts with: " + err.Error()
+			fmt.Fprintln(os.Stderr, text)
+			showError(text)
+			os.Exit(1)
+		}
+		os.Args = args
+	}
+
 	listen := flag.String("listen", env("NOTUS_LISTEN", ":8080"), "address to listen on")
 	upstream := flag.String("upstream", env("NOTUS_UPSTREAM", "http://127.0.0.1:8081"), "llama-swap base URL")
 	dbPath := flag.String("db", env("NOTUS_DB", "notus-swap.db"), "SQLite database file")
@@ -64,12 +83,18 @@ func main() {
 	baseWatts := flag.Float64("system-base-watts", envFloat("NOTUS_SYSTEM_BASE_WATTS", 35), "estimated power of everything except the CPU and GPUs (board, RAM, drives, fans)")
 	psuEff := flag.Float64("psu-efficiency", envFloat("NOTUS_PSU_EFFICIENCY", 0.90), "power supply efficiency for estimated wall power")
 	sqlAPI := flag.Bool("sql-api", envBool("NOTUS_SQL_API"), "answer read-only SQL queries at POST /notus/api/query")
+	tray := flag.Bool("tray", false, "run in the background with an icon in the notification area (Windows only)")
+	flag.Bool("startup", false, "used by \"Start with Windows\": run in the background with the settings of the last run. Give no other flags with it")
 	flag.Parse()
 
 	// Without systemd, a small parent process starts notus-swap again when
 	// it restarts, as systemd's Restart=always would.
 	if wantSupervisor() {
-		os.Exit(supervise(slog.New(slog.NewTextHandler(os.Stderr, nil))))
+		log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+		if *tray || startedWithoutWindow() {
+			os.Exit(superviseInBackground(log, exe, *listen))
+		}
+		os.Exit(supervise(log, exe, nil))
 	}
 
 	// The log goes to stderr (journald under systemd), and its newest 256 KB
@@ -89,6 +114,8 @@ func main() {
 	} else if m := updater.Pending(); m != nil {
 		log.Info("confirming an update", "from", m.From, "to", m.To, "attempt", m.Attempts)
 	}
+
+	startup := autostart.New(exe)
 
 	bin := *cfgBin
 	if bin == "" && *cfgPath != "" {
@@ -113,7 +140,7 @@ func main() {
 	}
 
 	restarting, err := run(log, logs, *listen, *upstream, *dbPath, api.Retention{Days: *keepDays, GB: *keepGB}, svc,
-		sensors{*drmRoot, *nvidiaSMI, *powercapRoot, *baseWatts, *psuEff}, &llamaconfig.Editor{Path: *cfgPath, Bin: *cfgBin}, updater, llamaUpdates, *sqlAPI,
+		sensors{*drmRoot, *nvidiaSMI, *powercapRoot, *baseWatts, *psuEff}, &llamaconfig.Editor{Path: *cfgPath, Bin: *cfgBin}, updater, llamaUpdates, startup, *sqlAPI,
 		api.FlagSettings(flag.CommandLine, flagEnv, os.Getenv))
 	if err != nil {
 		log.Error("exiting", "err", err)
@@ -176,11 +203,18 @@ type sensors struct {
 
 // run serves until notus-swap is stopped or restarts. restarting reports a
 // planned restart, after which notus-swap should be started again.
-func run(log *slog.Logger, logs *logbuf.Buffer, listen, upstream, dbPath string, keep api.Retention, svc service.Controller, sn sensors, cfg *llamaconfig.Editor, updater *selfupdate.Updater, llamaUpdates *llamaupdate.Manager, sqlAPI bool, flags []api.Setting) (restarting bool, err error) {
+func run(log *slog.Logger, logs *logbuf.Buffer, listen, upstream, dbPath string, keep api.Retention, svc service.Controller, sn sensors, cfg *llamaconfig.Editor, updater *selfupdate.Updater, llamaUpdates *llamaupdate.Manager, startup *autostart.Entry, sqlAPI bool, flags []api.Setting) (restarting bool, err error) {
 	up, err := url.Parse(upstream)
 	if err != nil {
 		return false, err
 	}
+	// First, so a second notus-swap on the same port stops here, before it
+	// touches the database or llama-swap.
+	ln, fromSystemd, err := listener(listen)
+	if err != nil {
+		return false, err
+	}
+	defer ln.Close()
 	st, err := store.Open(dbPath)
 	if err != nil {
 		return false, err
@@ -197,6 +231,7 @@ func run(log *slog.Logger, logs *logbuf.Buffer, listen, upstream, dbPath string,
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	stopWithSupervisor(stop)
 
 	// When notus-swap runs llama-swap itself, it starts it now, unless one is
 	// already running, such as one left running by the last restart.
@@ -286,7 +321,7 @@ func run(log *slog.Logger, logs *logbuf.Buffer, listen, upstream, dbPath string,
 		Store: st, Hub: hub, LlamaSwap: monitor, Metrics: rec, Perf: perf, Config: cfg,
 		ConfigHeld: &llamaconfig.Held{Editor: cfg, Wait: &idlewait.Waiter{Idle: hub.Idle}, Log: log}, Upstream: up, Log: log, Version: version,
 		Updater: updater, LlamaUpdates: llamaUpdates, Logs: logs, Restart: plan, RetentionDefault: keep, AutoLoad: loader,
-		LlamaSwapService: svc, SelfRestart: selfRestart(), ReadOnly: ro, Flags: flags, Peers: servers,
+		LlamaSwapService: svc, Startup: startup, SelfRestart: selfRestart(), ReadOnly: ro, Flags: flags, Peers: servers,
 		PruneNow: func() {
 			select {
 			case pruneNow <- struct{}{}:
@@ -391,10 +426,6 @@ func run(log *slog.Logger, logs *logbuf.Buffer, listen, upstream, dbPath string,
 	mux.Handle("GET /{$}", http.RedirectHandler("/notus/", http.StatusFound))
 	mux.Handle("/", a.Capture)
 
-	ln, fromSystemd, err := listener(listen)
-	if err != nil {
-		return false, err
-	}
 	if fromSystemd {
 		listen = "socket from systemd"
 	}
@@ -405,6 +436,13 @@ func run(log *slog.Logger, logs *logbuf.Buffer, listen, upstream, dbPath string,
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	log.Info("notus-swap started", "version", version, "listen", listen, "upstream", upstream, "db", dbPath)
+	// Start with Windows uses the settings notus-swap last ran with. They are
+	// saved only now, so a copy that couldn't start doesn't replace them.
+	if startup.State().Enabled {
+		if err := startup.Save(); err != nil {
+			log.Error("saving the settings for Start with Windows", "err", err)
+		}
+	}
 	// An update counts as good once this version has served for 30 seconds.
 	go func() {
 		select {

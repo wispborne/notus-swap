@@ -38,6 +38,7 @@ It was built for one Linux machine with AMD Radeon GPUs, but nothing in it is ti
 - **Settings.** Start, stop, or restart llama-swap, or restart notus-swap. Update notus-swap, llama-swap, or llama.cpp, or roll any of them back. Set how long request bodies are kept.
 - **Default model.** When llama-swap has had no model loaded for a set number of minutes (15 by default), notus-swap loads the model you choose. The next request then doesn't wait for a load.
 - **Keep awake (Windows).** While notus-swap is answering a request, Windows doesn't go to sleep. It can sleep again 5 seconds after the last request ends, and the screen can still turn off. Requests from other computers don't count as activity, so without this a sleeping PC could cut off an answer. It is off by default. Turn it on in the Settings page, under Keep awake.
+- **Runs in the background (Windows).** notus-swap can run without a window, with an icon by the clock, and start when you sign in. See [docs/install-without-systemd.md](docs/install-without-systemd.md#run-in-the-background-on-windows).
 - **Hidden models.** Hide chosen model names everywhere in the UI, for taking screenshots. Hidden models are still recorded.
 - **Status bar.** Shows whether llama-swap is up, how many requests are running, VRAM and RAM in use, GPU watts, an estimate of the whole machine's watts, and which models are loaded. Its items can be reordered or hidden.
 
@@ -119,6 +120,7 @@ Each setting can be a flag or a line in an `env` file:
 | `-system-base-watts` | `NOTUS_SYSTEM_BASE_WATTS` | `35` | Estimated power of everything except the CPU and GPUs |
 | `-psu-efficiency` | `NOTUS_PSU_EFFICIENCY` | `0.90` | Power supply efficiency, for the wall power estimate |
 | `-sql-api` | `NOTUS_SQL_API` | off | Set to `1` to answer read-only SQL at `POST /notus/api/query`, sent as `{"sql": "..."}`. For looking at the database without a shell on the server. |
+| `-tray` | | off | Windows only. Run in the background, with an icon in the notification area. |
 | `-keep-days` | | `90` | Days to keep request and response bodies |
 | `-keep-gb` | | `20` | Most GB of bodies to keep |
 | | `NOTUS_GITHUB_REPO` | `wispborne/notus-swap` | Where notus-swap's own updates come from. Set it to nothing to turn them off. |

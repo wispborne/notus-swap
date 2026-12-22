@@ -62,17 +62,22 @@ func restartExitCode() int {
 	return 0
 }
 
-// supervise runs workers until one exits without asking for a restart, and
-// returns that worker's exit code.
-func supervise(log *slog.Logger) int {
+// ownPath is the full path of notus-swap's own binary.
+func ownPath() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		log.Error("finding notus-swap's own binary", "err", err)
-		return 1
+		return "", err
 	}
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
 	}
+	return exe, nil
+}
+
+// supervise runs workers from exe until one exits without asking for a
+// restart, and returns that worker's exit code. bg is nil unless notus-swap
+// runs in the background.
+func supervise(log *slog.Logger, exe string, bg *background) int {
 	// Ctrl-C reaches the worker on its own: it shares this console or
 	// terminal. A signal sent to this process alone is passed on.
 	sigs := make(chan os.Signal, 1)
@@ -82,10 +87,17 @@ func supervise(log *slog.Logger) int {
 	updates := &selfupdate.Updater{Exe: exe}
 	failures := 0 // failed exits in a row while an update is being confirmed
 	for {
+		if bg.Stopping() {
+			return 0
+		}
 		cmd := exec.Command(exe, os.Args[1:]...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		cmd.Env = append(os.Environ(), supervisedEnv+"=1")
-		if err := cmd.Start(); err != nil {
+		start := cmd.Start
+		if bg != nil {
+			start = func() error { return bg.start(cmd) }
+		}
+		if err := start(); err != nil {
 			// Such as a new version built for another system.
 			if updates.Pending() != nil && updates.RollBackFailed("new version could not start: "+err.Error()) == nil {
 				log.Error("the new version of notus-swap could not start; put the previous version back", "err", err)

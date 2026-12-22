@@ -31,7 +31,7 @@ These steps assume llama-swap is in `C:\llama-swap`, with `llama-swap.exe` and `
    ```bat
    @echo off
    cd /d "%~dp0"
-   notus-swap.exe -listen 0.0.0.0:8080 -db "%~dp0notus-swap.db" -llama-swap-config "%~dp0config.yaml"
+   "%~dp0notus-swap.exe" -listen 0.0.0.0:8080 -db "%~dp0notus-swap.db" -llama-swap-config "%~dp0config.yaml"
    pause
    ```
 
@@ -40,7 +40,35 @@ These steps assume llama-swap is in `C:\llama-swap`, with `llama-swap.exe` and `
 
 Clients keep using port 8080. llama-swap's own UI is still at http://localhost:8080/ui/.
 
-To set other settings, add `set` lines before the `notus-swap.exe` line, such as `set NOTUS_LLAMA_CPP_DIR=C:\llama.cpp`. Don't put quotes around the value, or they become part of it. The settings are listed in the [README](../README.md#running). Where updates come from can also be set on the Settings page, with "Change update source".
+To set other settings, add `set` lines before the line that starts `notus-swap.exe`, such as `set NOTUS_LLAMA_CPP_DIR=C:\llama.cpp`. Don't put quotes around the value, or they become part of it. The settings are listed in the [README](../README.md#running). Where updates come from can also be set on the Settings page, with "Change update source".
+
+## Run in the background on Windows
+
+Add `-tray` to the `notus-swap.exe` line in `start-notus-swap.bat`, and delete the `pause` line:
+
+```bat
+@echo off
+cd /d "%~dp0"
+"%~dp0notus-swap.exe" -tray -listen 0.0.0.0:8080 -db "%~dp0notus-swap.db" -llama-swap-config "%~dp0config.yaml"
+```
+
+The window closes, and notus-swap's icon appears in the notification area, by the clock. Windows may put it behind the `^` arrow; drag it out to keep it in view. Double-click the icon to open notus-swap. Right-click it for a menu:
+
+- **Open notus-swap** opens its page in your browser.
+- **Start with Windows** turns starting at sign-in on or off.
+- **Exit** stops notus-swap, llama-swap and the models it loaded.
+
+There is no window to read, so notus-swap's and llama-swap's output goes to `notus-swap.log`, next to `notus-swap.exe`. At 5 MB it is renamed to `notus-swap.log.old` and a new one is started. If notus-swap stops because of an error, a message box shows the error.
+
+On Windows 11 24H2 and later, double-clicking `notus-swap.exe` runs it in the background too, with default settings.
+
+### Start with Windows
+
+Turn it on in the icon's menu, or in the Settings page under Startup. notus-swap then starts in the background when you sign in. It doesn't start before someone signs in. Turning it off on Task Manager's Startup page works too.
+
+It starts with the folder, flags and settings it last ran with. To change them, exit notus-swap, edit `start-notus-swap.bat`, and run it once. They are kept in `notus-swap.exe.startup.json`. This includes variables that start with `NOTUS_` or `GITEA_`, and `GITHUB_TOKEN`, so the file can contain a token. Other `set` lines, such as `CUDA_VISIBLE_DEVICES`, are not kept. Set those in Windows' own "Edit environment variables for your account".
+
+On versions before Windows 11 24H2, a console window shows for a moment at sign-in.
 
 ## Let notus-swap update llama.cpp on Windows
 
@@ -84,6 +112,7 @@ Waking a computer that is already asleep is not part of this. A request sent to 
 | Flag | Env variable | Default | What it does |
 | --- | --- | --- | --- |
 | `-llama-swap-service` | `NOTUS_LLAMA_SWAP_SERVICE` | `systemd` on Linux, `process` elsewhere | `process`: notus-swap runs llama-swap. `systemd`: systemd runs it. `none`: notus-swap doesn't start or stop it. |
+| `-tray` | | off | Windows only. Run in the background, with an icon in the notification area. |
 | `-llama-swap-args` | `NOTUS_LLAMA_SWAP_ARGS` | `-watch-config` | More arguments for llama-swap, after `-config` and `-listen`. |
 | | `NOTUS_SUPERVISE` | on | Set to `0` when something else restarts notus-swap, such as a service manager. Then the Restart button and updates only stop notus-swap. |
 

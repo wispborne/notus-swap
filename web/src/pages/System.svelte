@@ -9,6 +9,7 @@
   import KeepAwake from '../lib/system/KeepAwake.svelte'
   import Manage from '../lib/system/Manage.svelte'
   import ServerModels from '../lib/system/ServerModels.svelte'
+  import Startup from '../lib/system/Startup.svelte'
   import Servers from '../lib/system/Servers.svelte'
   import ServerPicker from '../lib/ServerPicker.svelte'
   import ServerAsleep from '../lib/ServerAsleep.svelte'
@@ -20,8 +21,8 @@
     servers.load()
   })
 
-  // The server that Updates, Services, Request text, Default model and Keep
-  // awake act on. '' is this server. Choosing another server reloads the page.
+  // The server that Updates, Services, Request text, Default model, Keep
+  // awake and Startup act on. '' is this server. Choosing another server reloads the page.
   let server = $state<string | null>(null)
   $effect(() => {
     if (server === null && servers.ready) server = pageServer()
@@ -29,13 +30,14 @@
 
   // Links to each section, since the page is long. The first perServer
   // belong to the server the picker chose.
-  const perServer = 5
+  const perServer = 6
   const sections = [
     ['updates', 'Updates'],
     ['services', 'Services'],
     ['storage', 'Request text'],
     ['default-model', 'Default model'],
     ['keep-awake', 'Keep awake'],
+    ['startup', 'Startup'],
     ['servers', 'Servers'],
     ['app-title', 'App title'],
     ['theme', 'Theme'],
@@ -86,6 +88,8 @@
         <DefaultModel {server} />
 
         <KeepAwake {server} />
+
+        <Startup {server} />
       {/key}
     {/if}
   {/snippet}

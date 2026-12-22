@@ -10,3 +10,6 @@ env
 CLAUDE.local.md
 *.zip
 .claude/
+*.exe.startup.json
+/notus-swap.log
+/notus-swap.log.old

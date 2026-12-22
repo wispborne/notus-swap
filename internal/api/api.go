@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/wispborne/notus-swap/internal/autoload"
+	"github.com/wispborne/notus-swap/internal/autostart"
 	"github.com/wispborne/notus-swap/internal/awake"
 	"github.com/wispborne/notus-swap/internal/capture"
 	"github.com/wispborne/notus-swap/internal/compress"
@@ -60,6 +61,8 @@ type API struct {
 	AutoLoad *autoload.Loader
 	// Awake keeps the computer from sleeping while requests are in flight.
 	Awake *awake.Keeper
+	// Startup is notus-swap's "Start with Windows" entry.
+	Startup *autostart.Entry
 	// Upstream is llama-swap's base URL, for loading and unloading models.
 	Upstream *url.URL
 	Log      *slog.Logger
@@ -104,6 +107,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.registerModels(r)
 	a.registerAutoLoad(r)
 	a.registerKeepAwake(r)
+	a.registerStartup(r)
 	a.registerDebug(r)
 	a.registerPeers(r)
 	m := a.mcpHandler()

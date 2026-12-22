@@ -102,6 +102,19 @@ func TestProcessStopsOneItDidNotStart(t *testing.T) {
 	}
 }
 
+// Without a binary, nothing counts as llama-swap. This test's own program is
+// in the current folder here, so it must not be found.
+func TestProcessWithoutABinary(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Dir(exe))
+	if pids := (&Process{}).running(); len(pids) != 0 {
+		t.Fatalf("found %v", pids)
+	}
+}
+
 func TestProcessStartNeedsAConfig(t *testing.T) {
 	p := fakeLlamaSwap(t)
 	p.Config = ""
