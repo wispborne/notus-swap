@@ -4,7 +4,8 @@
   import type { DashboardData } from './data'
   import UChart from './UChart.svelte'
 
-  let { data }: { data: DashboardData } = $props()
+  // `per` is how much time one bar covers: 'auto' for at most 90 bars, or seconds.
+  let { data, per = 'auto' }: { data: DashboardData; per?: string } = $props()
 
   const win: Window = { from: 0, to: 0 }
   $effect.pre(() => {
@@ -13,7 +14,11 @@
   })
 
   const nice = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400]
-  const step = $derived(nice.find((s) => ((data.to - data.from) / 1000) / s <= 90) ?? 86400)
+  // A chosen width that would give over 800 bars is widened, or the bars would be too thin to see.
+  const barsAt = (s: number) => (data.to - data.from) / 1000 / s
+  const step = $derived(
+    per === 'auto' ? (nice.find((s) => barsAt(s) <= 90) ?? 86400) : (nice.find((s) => s >= Number(per) && barsAt(s) <= 800) ?? 86400),
+  )
   const label = $derived(step < 3600 ? `${step / 60} min` : step < 86400 ? `${step / 3600} h` : 'day')
   const options = $derived({
     ...base(win),

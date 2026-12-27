@@ -5,21 +5,46 @@
   import { cssColor } from '../theme.svelte'
   import { AXIS_W, base, C, line, xAxis, yAxis, type Window } from './charts'
   import CpuReading from './CpuReading.svelte'
-  import { align, cpuSource, filled, hostsOf, latest, type DashboardData, type Field, type Host } from './data'
+  import { align, cpuSource, filled, latest, type DashboardData, type Field, type Host } from './data'
   import UChart from './UChart.svelte'
 
-  // One server's CPU, from llama-swap's readings: the average and busiest
-  // core as lines, and each core's use as a row of a heatmap under them.
-  // `show` picks the lines, the heatmap, or both. `readings` lists the small
-  // charts shown beside them (or under the lines, in a narrow widget):
-  // temperature, clock, power and load average, where the server has them.
+  // One server's CPU, from llama-swap's readings: the average and
+  // busiest logical processor as lines, and each one's use as a row of a
+  // heatmap under them. With `perCore`, a row is a physical core and shows the
+  // busiest of its logical processors, where the server says which share one.
+  // `show` picks the lines, the heatmap, both or neither, and `lines` which
+  // lines. `readings` lists the small charts: temperature, clock, power and
+  // load average, where the server has them. `place` puts them beside the
+  // others or below, or beside when there is room. `fromZero` starts their y
+  // axes at 0. A temperature of `warnAt` or more is amber. `hosts` lists every
+  // server the widget shows, so their charts can line up.
   let {
     data,
     host,
     named,
+    hosts,
     show = 'both',
+    lines = ['avg', 'busiest'],
     readings = [],
-  }: { data: DashboardData; host: Host; named: boolean; show?: 'both' | 'heat' | 'lines'; readings?: string[] } = $props()
+    perCore = false,
+    place = 'auto',
+    fromZero = false,
+    warnAt = 90,
+  }: {
+    data: DashboardData
+    host: Host
+    named: boolean
+    hosts: Host[]
+    show?: 'both' | 'heat' | 'lines' | 'none'
+    lines?: string[]
+    readings?: string[]
+    perCore?: boolean
+    place?: 'auto' | 'beside' | 'below'
+    fromZero?: boolean
+    warnAt?: number
+  } = $props()
+  const showAvg = $derived(lines.includes('avg'))
+  const showBusiest = $derived(lines.includes('busiest'))
 
   const win: Window = { from: 0, to: 0 }
   $effect.pre(() => {
@@ -29,15 +54,19 @@
 
   const a = $derived(align(data.series))
   const prefix = $derived(`${host.prefix}core:`)
-  const cores = $derived(
+  const cpus = $derived(
     [...a.bySource.keys()]
       .filter((s) => s.startsWith(prefix) && !s.slice(prefix.length).includes('/'))
       .map((s) => Number(s.slice(prefix.length)))
       .filter((n) => Number.isInteger(n))
       .sort((x, y) => x - y),
   )
-  const coreKey = $derived(cores.join(','))
-  const rows = $derived(cores.map((n) => filled(a.xs, a.values(`${prefix}${n}`, 'busy'), data.bucket_s)))
+  // The physical core of each logical processor. Not used unless it covers every one with readings.
+  const coreOf = $derived(perCore && cpus.length && cpus.every((n) => host.cores?.[n] != null) ? host.cores : undefined)
+  // The heatmap's rows.
+  const rowNames = $derived(coreOf ? [...new Set(cpus.map((n) => coreOf[n]))].sort((x, y) => x - y) : cpus)
+  const rowKey = $derived(`${coreOf ? 'core' : 'cpu'}:${rowNames.join(',')}`)
+  const rows = $derived(cpus.map((n) => filled(a.xs, a.values(`${prefix}${n}`, 'busy'), data.bucket_s)))
   const across = (pick: (vals: number[]) => number) =>
     a.xs.map((_, i) => {
       const vals: number[] = []
@@ -46,9 +75,16 @@
     })
   const avg = $derived(across((v) => v.reduce((s, x) => s + x, 0) / v.length))
   const busiest = $derived(across((v) => Math.max(...v)))
+  const heatRows = $derived.by(() => {
+    if (!coreOf) return rows
+    return rowNames.map((core) => {
+      const own = rows.filter((_, i) => coreOf[cpus[i]] === core)
+      return a.xs.map((_, i) => own.reduce<number | null>((m, r) => (r[i] == null ? m : m == null ? r[i] : Math.max(m, r[i]!)), null))
+    })
+  })
 
-  // An idle core is the panel colour with a little blue, a busy one the CPU
-  // line's blue, and a core at 100% near white. The low end follows the theme,
+  // An idle row is the panel colour with a little blue, a busy one the CPU
+  // line's blue, and one at 100% near white. The low end follows the theme,
   // so idle rows sit quietly on the panel.
   const hex = (c: string): [number, number, number] => {
     const m = /^#([0-9a-f]{6})$/i.exec(c.trim())
@@ -71,7 +107,7 @@
 
   const sync = $derived(`cpu:${host.prefix}`)
   const lineOpts = $derived.by(() => {
-    void sync, show
+    void sync, show, showAvg, showBusiest
     const alone = show === 'lines'
     return untrack(
       () =>
@@ -79,9 +115,9 @@
           ...base(win, sync),
           padding: [6, 8, alone ? 0 : 2, 0],
           scales: { ...base(win).scales, y: { range: [0, 100] } },
-          // Over the heatmap only 100% is labelled: the heatmap's "core 0" sits right under the 0 line.
+          // Over the heatmap only 100% is labelled: the heatmap's "CPU 0" sits right under the 0 line.
           axes: [xAxis(alone), alone ? { ...yAxis((v) => `${v}%`, 3), size: AXIS_W } : { ...yAxis((v) => `${v}%`, 1), size: AXIS_W, splits: () => [100] }],
-          series: [{}, line('avg', C.cpu, true), line('busiest core', C.util)],
+          series: [{}, { ...line('avg', C.cpu, true), show: showAvg }, { ...line('busiest', C.util), show: showBusiest }],
           cursor: { ...base(win, sync).cursor, y: false },
         }) as Omit<uPlot.Options, 'width' | 'height'>,
     )
@@ -91,19 +127,19 @@
   // The draw hook reads the newest rows without rebuilding the chart.
   let ref = { xs: [] as number[], rows: [] as (number | null)[][], bucket: 1 }
   $effect.pre(() => {
-    ref = { xs: a.xs, rows, bucket: data.bucket_s }
+    ref = { xs: a.xs, rows: heatRows, bucket: data.bucket_s }
   })
   const heatOpts = $derived.by(() => {
-    void coreKey, sync, show
-    return untrack(() => heatOptions(cores))
+    void rowKey, sync, show
+    return untrack(() => heatOptions(rowNames, coreOf ? 'core' : 'CPU'))
   })
-  function heatOptions(names: number[]): Omit<uPlot.Options, 'width' | 'height'> {
+  function heatOptions(names: number[], kind: string): Omit<uPlot.Options, 'width' | 'height'> {
     HEAT = ramp()
     const n = Math.max(names.length, 1)
     return {
       ...base(win, sync),
-      // Alone, the heatmap needs room above for its "core 0" label.
-      padding: [show === 'heat' ? 6 : 0, 8, 0, 0],
+      // Room for the top half of the "CPU 0" label, which is taller than a row when rows are short.
+      padding: [show === 'heat' ? 6 : 5, 8, 0, 0],
       scales: { ...base(win).scales, y: { range: [0, n] } },
       axes: [
         xAxis(true),
@@ -111,12 +147,12 @@
           ...yAxis(),
           size: AXIS_W,
           grid: { show: false },
-          // Name the first and last core, at the middle of their rows.
+          // Name the first and last, at the middle of their rows.
           splits: () => (names.length > 1 ? [n - 0.5, 0.5] : names.length ? [0.5] : []),
-          values: (_u, vals) => vals.map((v) => (v === n - 0.5 ? `core ${names[0]}` : `${names[names.length - 1]}`)),
+          values: (_u, vals) => vals.map((v) => (v === n - 0.5 ? `${kind} ${names[0]}` : `${names[names.length - 1]}`)),
         },
       ],
-      series: [{}, { label: 'cores', show: false }],
+      series: [{}, { label: 'rows', show: false }],
       cursor: { ...base(win, sync).cursor, y: false, points: { show: false } },
       hooks: {
         draw: [
@@ -127,7 +163,7 @@
             ctx.beginPath()
             ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height)
             ctx.clip()
-            // The first core is the top row. Rows taller than 3 px get a 1 px gap under them.
+            // The first is the top row. Rows taller than 3 px get a 1 px gap under them.
             const rowH = u.bbox.height / n
             const gap = rowH > 3 * devicePixelRatio ? 1 : 0
             for (let k = 0; k < rows.length; k++) {
@@ -153,17 +189,17 @@
 
   // Readout: the latest values, or the values under the cursor.
   let cursorIdx = $state<number | null>(null)
-  let cursorCore = $state<number | null>(null)
+  let cursorRow = $state<number | null>(null)
   function onLines(idx: number | null) {
     cursorIdx = idx
-    cursorCore = null
+    cursorRow = null
   }
   function onHeat(idx: number | null, u: uPlot) {
     cursorIdx = idx
     const top = u.cursor.top
-    if (top == null || top < 0 || idx == null) return (cursorCore = null)
-    const k = Math.floor(top / (u.bbox.height / devicePixelRatio / Math.max(cores.length, 1)))
-    cursorCore = k >= 0 && k < cores.length ? k : null
+    if (top == null || top < 0 || idx == null) return (cursorRow = null)
+    const k = Math.floor(top / (u.bbox.height / devicePixelRatio / Math.max(rowNames.length, 1)))
+    cursorRow = k >= 0 && k < rowNames.length ? k : null
   }
   // The small charts. A reading with no values in the range is left out.
   type Reading = { key: string; title: string; unit: string; field: Field; color: string; span: number; zero?: boolean; scale?: number; format: (v: number) => string; label?: (v: number) => string; tip?: string }
@@ -184,17 +220,19 @@
   // Beside the other charts when there is room for both, two to a column.
   // Every server's take the same width, so the charts beside them line up.
   let width = $state(0)
-  const beside = $derived(width >= 760)
+  const beside = $derived(show !== 'none' && (place === 'beside' || (place === 'auto' && width >= 760)))
   const most = $derived(
-    Math.max(...hostsOf(data).map((h) => READINGS.filter((r) => readings.includes(r.key) && a.values(cpuSource(data, h), r.field).some((v) => v != null)).length)),
+    Math.max(...hosts.map((h) => READINGS.filter((r) => readings.includes(r.key) && a.values(cpuSource(data, h), r.field).some((v) => v != null)).length)),
   )
   const columns = $derived(beside ? Math.ceil(most / 2) : shownReadings.length)
-  const besideWidth = $derived(beside && shownReadings.length ? columns * 210 : 0)
+  // Never more than half of the widget.
+  const besideWidth = $derived(beside && shownReadings.length ? Math.min(columns * 210, Math.round(width / 2)) : 0)
   function onReading(idx: number | null) {
     cursorIdx = idx
-    cursorCore = null
+    cursorRow = null
   }
 
+  const BUSIEST = 'Busiest logical processor'
   const pctOf = (v: number | null | undefined) => (v == null ? '–' : `${Math.round(v)}%`)
   const now = $derived({ avg: latest(avg), busiest: latest(busiest) })
 </script>
@@ -204,26 +242,26 @@
     {#if named}<span class="font-semibold text-text">{host.name}</span>{/if}
     {#if cursorIdx != null && a.xs[cursorIdx] != null}
       <span class="num text-text">{when(a.xs[cursorIdx] * 1000)}</span>
-      <span class="num"><span class="text-text">{pctOf(avg[cursorIdx])}</span> avg</span>
-      <span class="num"><span class="text-text">{pctOf(busiest[cursorIdx])}</span> busiest core</span>
-      {#if cursorCore != null}<span class="num">core {cores[cursorCore]}: <span class="text-text">{pctOf(rows[cursorCore][cursorIdx])}</span></span>{/if}
+      {#if showAvg}<span class="num"><span class="text-text">{pctOf(avg[cursorIdx])}</span> avg</span>{/if}
+      {#if showBusiest}<span class="num" title={BUSIEST}><span class="text-text">{pctOf(busiest[cursorIdx])}</span> busiest</span>{/if}
+      {#if cursorRow != null}<span class="num">{coreOf ? 'core' : 'CPU'} {rowNames[cursorRow]}: <span class="text-text">{pctOf(heatRows[cursorRow][cursorIdx])}</span></span>{/if}
     {:else}
-      <span class="num"><span class="text-text">{pctOf(now.avg)}</span> avg</span>
-      <span class="num"><span class="text-text">{pctOf(now.busiest)}</span> busiest core</span>
-      <span class="num">{cores.length} cores</span>
+      {#if showAvg}<span class="num"><span class="text-text">{pctOf(now.avg)}</span> avg</span>{/if}
+      {#if showBusiest}<span class="num" title={BUSIEST}><span class="text-text">{pctOf(now.busiest)}</span> busiest</span>{/if}
+      {#if cpus.length}<span class="num">{coreOf ? `${rowNames.length} cores` : `${cpus.length} logical processors`}</span>{/if}
     {/if}
     <span class="flex-1"></span>
-    {#if show !== 'heat'}
-      <span class="flex items-center gap-1"><span class="inline-block h-2 w-2.5" style="background:{C.cpu}88"></span>avg</span>
-      <span class="flex items-center gap-1"><span class="inline-block h-[2px] w-3" style="background:{C.util}"></span>busiest core</span>
+    {#if show === 'both' || show === 'lines'}
+      {#if showAvg}<span class="flex items-center gap-1"><span class="inline-block h-2 w-2.5" style="background:{C.cpu}88"></span>avg</span>{/if}
+      {#if showBusiest}<span class="flex items-center gap-1" title={BUSIEST}><span class="inline-block h-[2px] w-3" style="background:{C.util}"></span>busiest</span>{/if}
     {/if}
   </div>
-  {#if !cores.length && !shownReadings.length}
-    <div class="flex flex-1 items-center justify-center text-center text-muted">{host.problem || 'No CPU readings from llama-swap in this range.'}</div>
+  {#if !shownReadings.length && (show === 'none' || !cpus.length)}
+    <div class="flex flex-1 items-center justify-center text-center text-muted">{host.problem || 'No CPU readings in this range.'}</div>
   {:else}
     <div class="flex min-h-0 flex-1 {beside ? 'gap-3' : 'flex-col'}">
-      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-        {#if !cores.length}
+      {#if show !== 'none'}<div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        {#if !cpus.length}
           <div class="flex flex-1 items-center justify-center text-center text-muted">{host.problem || 'No CPU usage from llama-swap in this range.'}</div>
         {:else}
           {#if show !== 'heat'}
@@ -233,29 +271,30 @@
             <div class="min-h-[40px] flex-1"><UChart options={heatOpts} data={heatData} onCursor={onHeat} zoomY={false} /></div>
           {/if}
         {/if}
-      </div>
+      </div>{/if}
       {#if shownReadings.length}
         <div
-          class="grid flex-none gap-x-3 gap-y-1 {beside ? 'auto-rows-fr' : 'h-[62px]'}"
+          class="grid gap-x-3 gap-y-1 {show === 'none' ? 'min-h-0 flex-1' : beside ? 'flex-none auto-rows-fr' : 'h-[62px] flex-none'}"
           style="grid-template-columns: repeat({columns}, minmax(0, 1fr)); {beside ? `width: ${besideWidth}px` : ''}"
         >
           {#each shownReadings as r (r.key)}
             {@const v = cursorIdx != null && a.xs[cursorIdx] != null ? r.values[cursorIdx] : r.values[r.values.length - 1]}
             <CpuReading
               title={r.title}
-              tip={r.key === 'load' && cores.length
-                ? `Programs running or waiting to run, averaged over one minute. Above ${cores.length}, some are waiting for a core.`
+              tip={r.key === 'load' && cpus.length
+                ? `Programs running or waiting to run, averaged over one minute. Above ${cpus.length}, some are waiting for a logical processor.`
                 : r.tip}
               value={v == null ? '–' : r.format(v)}
               unit={r.unit}
-              warn={r.key === 'temp' && v != null && v >= 90}
+              warn={r.key === 'temp' && v != null && v >= warnAt}
               color={r.color}
               xs={a.xs}
               values={r.values}
               {win}
               {sync}
               span={r.span}
-              zero={r.zero}
+              zero={r.zero || fromZero}
+              fill={r.zero}
               label={r.label ?? r.format}
               onCursor={onReading}
             />

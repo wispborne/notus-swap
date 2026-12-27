@@ -16,7 +16,7 @@ import (
 )
 
 // PerfPoller copies llama-swap's own performance readings into the samples
-// table: each CPU core's use, the load average, RAM and swap, and each GPU's
+// table: each logical processor's use, the load average, RAM and swap, and each GPU's
 // fan speed and VRAM temperature. llama-swap keeps only an hour of them, in memory, so they are
 // stored here for the Dashboard's longer ranges.
 //
@@ -42,7 +42,8 @@ type PerfPoller struct {
 
 // CPUUse is the CPU's newest readings from llama-swap.
 type CPUUse struct {
-	Busy *float64 // percent, the average of every core
+	Busy *float64 // percent, the average of every logical processor
+	Peak *float64 // percent, the busiest logical processor
 	Load *float64 // 1-minute load average; nil on Windows
 	At   time.Time
 }
@@ -179,11 +180,12 @@ func newReadings(perf llamaswap.Perf, seen map[string]int64) llamaswap.Perf {
 // cpuUse reads one second's CPU use and load average out of its rows.
 func cpuUse(rows []store.Sample, at time.Time) (CPUUse, bool) {
 	use := CPUUse{At: at}
-	var sum float64
+	var sum, peak float64
 	n := 0
 	for _, r := range rows {
 		if r.Kind == "core" && r.Busy != nil {
 			sum += *r.Busy
+			peak = max(peak, *r.Busy)
 			n++
 		}
 		if r.Load != nil {
@@ -193,7 +195,7 @@ func cpuUse(rows []store.Sample, at time.Time) (CPUUse, bool) {
 	if n == 0 {
 		return use, false
 	}
-	use.Busy = new(sum / float64(n))
+	use.Busy, use.Peak = new(sum/float64(n)), &peak
 	return use, true
 }
 

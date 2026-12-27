@@ -10,7 +10,7 @@ export const RANGES: Range[] = ['15m', '1h', '6h', '24h', '7d', '30d', 'all']
 
 /**
  * One source's readings for one bucket. A field the source didn't report is
- * left out. "core:<n>" (one CPU core's busy %) and "ram" (RAM and swap) come
+ * left out. "core:<n>" (one logical processor's busy %) and "ram" (RAM and swap) come
  * from llama-swap's performance monitor, and so do a GPU's fan and mem_temp_c,
  * and the "cpu" row's load. llama-swap reads every few seconds, and notus-swap
  * reads the CPU's temperature and clock as rarely, so those fill only some
@@ -70,11 +70,13 @@ export interface DashboardData {
     range_gpu_wh: number | null
     range_system_wh: number | null
   }
+  /** The physical core each logical processor (the "core:<n>" sources) is on, by its number. Missing when the system doesn't say. */
+  cpu_cores?: number[]
   /** Why llama-swap gives no CPU and RAM readings, such as a version too old to have them. */
   perf_problem?: string
   /**
    * Set by mergeDashboards: each server's prefix for its sources ('' for this
-   * one, else "<id>/"), name and perf_problem, for widgets that show one block per server.
+   * one, else "<id>/"), name, cpu_cores and perf_problem, for widgets that show one block per server.
    */
   hosts?: Host[]
 }
@@ -82,11 +84,12 @@ export interface DashboardData {
 export interface Host {
   prefix: string
   name: string
+  cores?: number[]
   problem?: string
 }
 
 /** The servers in the data, for widgets that show one block per server. Without other servers, one with no name. */
-export const hostsOf = (d: DashboardData): Host[] => d.hosts ?? [{ prefix: '', name: '', problem: d.perf_problem }]
+export const hostsOf = (d: DashboardData): Host[] => d.hosts ?? [{ prefix: '', name: '', cores: d.cpu_cores, problem: d.perf_problem }]
 
 /** The source of one server's own CPU row. With other servers, "cpu" is all of them added up. */
 export const cpuSource = (d: DashboardData, host: Host) => (d.hosts ? `${host.prefix}cpu:own` : 'cpu')
@@ -250,8 +253,8 @@ export function mergeDashboards(home: DashboardData, homeName: string, others: P
     model_events: [...home.model_events, ...others.flatMap((o) => o.data.model_events.map((e) => ({ ...e, model: qualify(o.server, e.model) })))].sort((a, b) => a.at - b.at),
     energy,
     hosts: [
-      { prefix: '', name: homeName, problem: home.perf_problem },
-      ...others.map((o) => ({ prefix: `${o.server}/`, name: o.name, problem: o.data.perf_problem })),
+      { prefix: '', name: homeName, cores: home.cpu_cores, problem: home.perf_problem },
+      ...others.map((o) => ({ prefix: `${o.server}/`, name: o.name, cores: o.data.cpu_cores, problem: o.data.perf_problem })),
     ],
   }
 }

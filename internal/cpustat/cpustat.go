@@ -1,10 +1,11 @@
 // Package cpustat reads the CPU's temperature, clock speed and power: from
 // sysfs on Linux, and from Windows' performance counters. One reading opens a
 // file per core at most, or makes one Windows call, so it takes well under a
-// millisecond. macOS reports nothing.
+// millisecond. It also tells which logical processors share a physical core,
+// read once. macOS reports nothing.
 //
-// Package rapl reads CPU power on Linux. Each core's use, and the load
-// average, come from llama-swap (metrics.PerfPoller).
+// Package rapl reads CPU power on Linux. Each logical processor's use, and
+// the load average, come from llama-swap (metrics.PerfPoller).
 package cpustat
 
 // Reading is the CPU at one moment. A nil field means the system doesn't
@@ -22,4 +23,5 @@ type Inspection struct {
 	TempFrom  []string `json:"temp_from"`
 	ClockFrom []string `json:"clock_from"`
 	WattsFrom []string `json:"watts_from"`
+	Cores     []int    `json:"cores"` // see Meter.Cores
 }

@@ -54,12 +54,17 @@ type Meter struct {
 	query             uintptr
 	perf, base, power uintptr // counters, or 0 when Windows doesn't have them
 	buf               []counterItem
+	cores             []int
 }
+
+// Cores gives the physical core each logical processor is on, both numbered
+// from 0. It is empty when Windows doesn't say.
+func (m *Meter) Cores() []int { return m.cores }
 
 // NewMeter opens the counters. They measure from one read to the next, so it
 // also makes the first read.
 func NewMeter() *Meter {
-	m := &Meter{}
+	m := &Meter{cores: readCores()}
 	if pdh.Load() != nil {
 		return m
 	}
@@ -162,7 +167,7 @@ func (m *Meter) packageWatts() *float64 {
 func (m *Meter) Inspect() Inspection {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	in := Inspection{Reading: m.read(), TempFrom: []string{}, ClockFrom: []string{}, WattsFrom: []string{}}
+	in := Inspection{Reading: m.read(), TempFrom: []string{}, ClockFrom: []string{}, WattsFrom: []string{}, Cores: m.cores}
 	if in.ClockMHz != nil {
 		in.ClockFrom = []string{perfCounter, baseCounter}
 	}

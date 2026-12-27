@@ -11,7 +11,8 @@
 
   // Several charts stacked on one time axis. Hovering any of them moves the
   // cursor on all, and the line at the top reads out every value at that time.
-  let { data }: { data: DashboardData } = $props()
+  // `strips` lists the ones shown.
+  let { data, strips }: { data: DashboardData; strips: string[] } = $props()
 
   const win: Window = { from: 0, to: 0 }
   $effect.pre(() => {
@@ -58,6 +59,10 @@
     return out
   })
 
+  // The bottom strip has the time axis.
+  const on = $derived(['lanes', 'power', 'util', 'vram', 'temp', 'fan', 'speed'].filter((s) => strips.includes(s) && (s !== 'fan' || hasFan)))
+  const lastStrip = $derived(on[on.length - 1])
+
   // Room above each strip's plot for its label, so lines and bars don't
   // draw over it.
   const LABEL_H = 17
@@ -65,11 +70,12 @@
   // they line up. Wider than other charts to fit the lane labels.
   const LANE_H = 14
   const AXIS = 84
+  const laneAxis = $derived(lastStrip === 'lanes' ? 20 : 0) // room for the time axis
 
   // Each chart's options are rebuilt only when the keys they read with `void` change. untrack keeps
   // other reads, such as arrays that are new on every refresh, from rebuilding the charts.
   const laneOpts = $derived.by((): Omit<uPlot.Options, 'width' | 'height'> => {
-    void modelKey
+    void modelKey, lastStrip
     return untrack(() => laneOptions(models))
   })
   function laneOptions(names: string[]): Omit<uPlot.Options, 'width' | 'height'> {
@@ -78,7 +84,7 @@
       padding: [LABEL_H, 8, 0, 0],
       scales: { ...base(win).scales, y: { range: [0, Math.max(names.length, 1)] } },
       axes: [
-        xAxis(false),
+        xAxis(lastStrip === 'lanes'),
         // The labels are HTML, drawn over this axis, so each can show its full name on hover.
         { ...yAxis(), size: AXIS, grid: { show: false }, splits: () => [], values: () => [] },
       ],
@@ -141,7 +147,7 @@
   const cardLabel = (i: number) => (cards.length > 1 ? cards[i].card : 'GPU')
 
   const powerOpts = $derived.by(() => {
-    void cardKey, hasSystem, hasCPU
+    void cardKey, hasSystem, hasCPU, lastStrip
     return untrack(() => powerOptions())
   })
   function powerOptions() {
@@ -149,7 +155,7 @@
     if (cards.length > 1) cards.forEach((c, i) => s.push(line(c.card, cardColors[(i + 1) % cardColors.length])))
     if (hasCPU) s.push(line('CPU', C.cpu))
     if (hasSystem) s.push(line('system', C.system, false, { dash: [4, 3] }))
-    return strip(s, (v) => `${Math.round(v)}`, false)
+    return strip(s, (v) => `${Math.round(v)}`, lastStrip === 'power')
   }
   const powerData = $derived.by<uPlot.AlignedData>(() => {
     const d: (number | null)[][] = [a.values('gpus', 'watts')]
@@ -172,23 +178,23 @@
   const hasMemTemp = $derived(anyOf('mem_temp_c'))
 
   const vramMax = $derived(Math.max(1, ...cards.map((c) => Math.max(...a.values(c.source, 'vram_total').map((v) => v ?? 0)))) / 1024 ** 3)
-  const utilOpts = $derived.by(() => (void cardKey, untrack(() => strip(cardSeries(C.util, true), (v) => `${Math.round(v)}`, false, [0, 100]))))
+  const utilOpts = $derived.by(() => (void cardKey, lastStrip, untrack(() => strip(cardSeries(C.util, true), (v) => `${Math.round(v)}`, lastStrip === 'util', [0, 100]))))
   // A function, so the top follows the cards' VRAM without rebuilding the chart.
   const vramTop = (): [number, number] => [0, Math.ceil(vramMax)]
-  const vramOpts = $derived.by(() => (void cardKey, untrack(() => strip(cardSeries(C.vram, true), (v) => v.toFixed(0), false, vramTop))))
+  const vramOpts = $derived.by(() => (void cardKey, lastStrip, untrack(() => strip(cardSeries(C.vram, true), (v) => v.toFixed(0), lastStrip === 'vram', vramTop))))
   // VRAM temperature, when llama-swap reads it, is dashed under each card's hotspot line.
   const tempOpts = $derived.by(() => {
-    void cardKey, hasMemTemp
+    void cardKey, hasMemTemp, lastStrip
     return untrack(() =>
       strip(
         [...cardSeries(C.temp, false), ...(hasMemTemp ? cardSeries(C.temp, false, { width: 1, dash: [3, 2] }, ' VRAM') : [])],
         (v) => `${Math.round(v)}`,
-        false,
+        lastStrip === 'temp',
         [0, 110],
       ),
     )
   })
-  const fanOpts = $derived.by(() => (void cardKey, untrack(() => strip(cardSeries(C.fan, false), (v) => `${Math.round(v)}`, false, [0, 100]))))
+  const fanOpts = $derived.by(() => (void cardKey, lastStrip, untrack(() => strip(cardSeries(C.fan, false), (v) => `${Math.round(v)}`, lastStrip === 'fan', [0, 100]))))
   const utilData = $derived(perCard('busy'))
   const vramData = $derived(perCard('vram_used', 1 / 1024 ** 3))
   const tempData = $derived.by<uPlot.AlignedData>(() => {
@@ -254,27 +260,27 @@
   <div class="num mb-1 h-4 flex-none truncate text-[11px] {readout ? 'text-text' : 'text-dim'}">
     {readout ?? 'Hover to see values at that time. Scroll to zoom, drag to move, double-click to reset.'}
   </div>
-  <div class="relative flex-none" style="height:{Math.max(models.length, 1) * LANE_H + 4 + LABEL_H}px">
+  {#if on.includes('lanes')}<div class="relative flex-none" style="height:{Math.max(models.length, 1) * LANE_H + 4 + LABEL_H + laneAxis}px">
     <span class={label}>Requests by model (faded during model loading or before the first token)</span>
     <UChart options={laneOpts} data={laneData} {onCursor} zoomY={false} />
-    <div class="absolute left-0 z-10 flex flex-col pr-1.5" style="top:{LABEL_H}px;bottom:0;width:{AXIS}px">
+    <div class="absolute left-0 z-10 flex flex-col pr-1.5" style="top:{LABEL_H}px;bottom:{laneAxis}px;width:{AXIS}px">
       {#each models as m, i}
         <div class="min-h-0 flex-1 truncate text-right text-[10px] leading-[14px] text-muted" title={modelTitle(m)}>{labels[i]}</div>
       {/each}
     </div>
-  </div>
-  <div class="relative min-h-[48px] flex-[1.3]">
+  </div>{/if}
+  {#if on.includes('power')}<div class="relative min-h-[48px] flex-[1.3]">
     <span class={label}>Power (W){hasSystem ? ' · dashed: whole system' : ''}{hasCPU ? ' · blue: CPU' : ''}</span>
     <UChart options={powerOpts} data={powerData} {onCursor} />
-  </div>
-  <div class="relative min-h-[40px] flex-1"><span class={label}>GPU utilisation (%)</span><UChart options={utilOpts} data={utilData} {onCursor} /></div>
-  <div class="relative min-h-[40px] flex-1"><span class={label}>VRAM (GB)</span><UChart options={vramOpts} data={vramData} {onCursor} /></div>
-  <div class="relative min-h-[40px] flex-1">
+  </div>{/if}
+  {#if on.includes('util')}<div class="relative min-h-[40px] flex-1"><span class={label}>GPU utilisation (%)</span><UChart options={utilOpts} data={utilData} {onCursor} /></div>{/if}
+  {#if on.includes('vram')}<div class="relative min-h-[40px] flex-1"><span class={label}>VRAM (GB)</span><UChart options={vramOpts} data={vramData} {onCursor} /></div>{/if}
+  {#if on.includes('temp')}<div class="relative min-h-[40px] flex-1">
     <span class={label}>Temperature (°C){hasMemTemp ? ' · dashed: VRAM' : ''}</span><UChart options={tempOpts} data={tempData} {onCursor} />
-  </div>
-  {#if hasFan}<div class="relative min-h-[40px] flex-1"><span class={label}>Fan (%)</span><UChart options={fanOpts} data={fanData} {onCursor} /></div>{/if}
-  <div class="relative min-h-[60px] flex-[1.3]">
+  </div>{/if}
+  {#if on.includes('fan')}<div class="relative min-h-[40px] flex-1"><span class={label}>Fan (%)</span><UChart options={fanOpts} data={fanData} {onCursor} /></div>{/if}
+  {#if on.includes('speed')}<div class="relative min-h-[60px] flex-[1.3]">
     <span class={label}>Output speed (t/s), one dot per request</span>
     <UChart options={speedOpts} data={speedData} {onCursor} />
-  </div>
+  </div>{/if}
 </div>

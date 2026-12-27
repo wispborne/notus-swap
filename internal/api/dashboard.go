@@ -31,9 +31,11 @@ type Status struct {
 	CPUWatts   *float64 `json:"cpu_watts"`
 	CPUSource  string   `json:"cpu_source,omitempty"` // "rapl", "energy_meter" or "ppt"
 	CPUProblem string   `json:"cpu_problem,omitempty"`
-	// CPUBusy is the average use of every core, in percent, and CPULoad the
-	// 1-minute load average. Both come from llama-swap.
+	// CPUBusy is the average use of every logical processor, in percent, CPUPeak
+	// the busiest one's, and CPULoad the 1-minute load average. They come from
+	// llama-swap.
 	CPUBusy *float64 `json:"cpu_busy"`
+	CPUPeak *float64 `json:"cpu_peak"`
 	CPULoad *float64 `json:"cpu_load"`
 	// CPUTempC and CPUClockMHz are nil when the system doesn't report them.
 	CPUTempC    *float64 `json:"cpu_temp_c"`
@@ -76,7 +78,7 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	s.CPUTempC, s.CPUClockMHz = snap.CPUTempC, snap.CPUClockMHz
 	if a.Perf != nil {
 		use := a.Perf.Latest(time.Now())
-		s.CPUBusy, s.CPULoad = use.Busy, use.Load
+		s.CPUBusy, s.CPUPeak, s.CPULoad = use.Busy, use.Peak, use.Load
 	}
 	if s.GPUs == nil {
 		s.GPUs = []gpu.Reading{}
@@ -135,6 +137,10 @@ type Dashboard struct {
 	Requests    []store.Timing     `json:"requests"`
 	ModelEvents []store.ModelEvent `json:"model_events"`
 	Energy      Energy             `json:"energy"`
+	// CPUCores gives the physical core each logical processor is on, for the
+	// "core:<n>" sources: the number at n is that processor's core. Left out
+	// when the system doesn't say.
+	CPUCores []int `json:"cpu_cores,omitempty"`
 	// PerfProblem says why llama-swap gives no CPU and RAM readings, such
 	// as a version too old to have them.
 	PerfProblem string `json:"perf_problem,omitempty"`
@@ -184,6 +190,9 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 	d := Dashboard{From: from.UnixMilli(), To: now.UnixMilli(), Cards: []Card{}}
 	if a.Perf != nil {
 		d.PerfProblem = a.Perf.Problem()
+	}
+	if a.Metrics.CPUStat != nil {
+		d.CPUCores = a.Metrics.CPUStat.Cores()
 	}
 
 	var err error

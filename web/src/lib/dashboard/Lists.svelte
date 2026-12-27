@@ -9,7 +9,16 @@
   import type { DashboardData } from './data'
   import { splitShared } from './shortNames'
 
-  let { kind, data }: { kind: 'inflight' | 'swaps' | 'energy'; data: DashboardData } = $props()
+  // `preview` shows each active request's text. `auto` shows the loads notus-swap started itself, and
+  // `max` is the most loads listed. `sort` orders the energy list.
+  let {
+    kind,
+    data,
+    preview = true,
+    auto = true,
+    max = 30,
+    sort = 'low',
+  }: { kind: 'inflight' | 'swaps' | 'energy'; data: DashboardData; preview?: boolean; auto?: boolean; max?: number; sort?: 'low' | 'high' | 'name' } = $props()
 
   // Every server's requests in flight, oldest first. Another server's model is
   // named "@<id>:<model>" (peerModels.ts), as in the merged data.
@@ -19,7 +28,7 @@
       .filter((x) => privacy.visible(x.model))
       .sort((a, b) => a.f.start.started_at - b.f.start.started_at),
   )
-  const swaps = $derived(data.model_events.filter((e) => e.to === 'ready').reverse())
+  const swaps = $derived(data.model_events.filter((e) => e.to === 'ready' && (auto || !e.auto)).reverse())
 
   const perToken = $derived.by(() => {
     const m = new Map<string, { j: number; tok: number }>()
@@ -30,7 +39,9 @@
       e.tok += r.completion_tokens
       m.set(r.model, e)
     }
-    return [...m].map(([model, e]) => ({ model, jpt: e.j / e.tok })).sort((a, b) => a.jpt - b.jpt)
+    return [...m].map(([model, e]) => ({ model, jpt: e.j / e.tok })).sort((a, b) =>
+      sort === 'name' ? modelLabel(a.model).localeCompare(modelLabel(b.model)) : sort === 'high' ? b.jpt - a.jpt : a.jpt - b.jpt,
+    )
   })
   // Names that start alike cut the shared start short, so the end that tells them apart stays in view.
   const jptNames = $derived(splitShared(perToken.map((p) => modelLabel(p.model))))
@@ -50,13 +61,13 @@
           <span class="num">{f.chunks} tok</span>
           <span class="rounded-full bg-secondary/12 px-1.5 text-[11px] font-semibold text-secondary pulse">{f.firstTokenAt ? 'streaming' : 'waiting'}</span>
         </div>
-        <div class="mt-0.5 line-clamp-2 text-xs text-muted">{(f.content || f.reasoning).slice(-200) || f.start.preview}</div>
+        {#if preview}<div class="mt-0.5 line-clamp-2 text-xs text-muted">{(f.content || f.reasoning).slice(-200) || f.start.preview}</div>{/if}
       </a>
     {:else}
       <div class="text-muted">No active requests.</div>
     {/each}
   {:else if kind === 'swaps'}
-    {#each swaps.slice(0, 30) as e}
+    {#each swaps.slice(0, max) as e}
       <div class="flex items-center gap-[8px] py-0.5">
         <span class="num text-dim">{when(e.at)}</span>
         <span class="flex min-w-0 items-center gap-[5px]">

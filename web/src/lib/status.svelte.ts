@@ -41,8 +41,10 @@ export interface Status {
   cpu_watts: number | null
   cpu_problem?: string
   cpu_source?: 'rapl' | 'energy_meter' | 'ppt'
-  /** Percent, the average of every core. Null without llama-swap's readings. */
+  /** Percent, the average of every logical processor. Null without llama-swap's readings. */
   cpu_busy?: number | null
+  /** Percent, the busiest logical processor. */
+  cpu_peak?: number | null
   /** 1-minute load average. Null on Windows. */
   cpu_load?: number | null
   /** Null when the system doesn't report it, as on Windows. */

@@ -107,7 +107,7 @@ func TestPerfStoresEachReadingOnce(t *testing.T) {
 		t.Errorf("stored twice: %+v", left.Series)
 	}
 	use := p.Latest(time.Unix(20, 0))
-	if use.Busy == nil || *use.Busy != 75 || use.Load == nil || *use.Load != 7 {
+	if use.Busy == nil || *use.Busy != 75 || *use.Peak != 100 || use.Load == nil || *use.Load != 7 {
 		t.Errorf("use %+v", use)
 	}
 	if use := p.Latest(time.Unix(200, 0)); use.Busy != nil {

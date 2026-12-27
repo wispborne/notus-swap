@@ -35,7 +35,7 @@ var tierKeep = map[int]time.Duration{TierSecond: 24 * time.Hour, TierMinute: 30 
 // Watts is there every second, and its TempC and ClockMHz every few seconds.
 //
 // Readings from llama-swap's performance monitor (metrics.PerfPoller) are
-// "core:<n>" (kind "core": one CPU core's Busy), "ram" (kind "ram": the
+// "core:<n>" (kind "core": one logical processor's Busy), "ram" (kind "ram": the
 // Mem and Swap fields) and the "cpu" row's Load. Fan and MemTempC are added to the "gpu:" and "igpu:"
 // rows. llama-swap reads every few seconds, so these fill only some rows.
 type Sample struct {

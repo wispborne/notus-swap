@@ -21,6 +21,7 @@
     sync,
     span,
     zero = false,
+    fill = false,
     label,
     onCursor,
   }: {
@@ -37,6 +38,8 @@
     span: number
     /** Start the y axis at 0. */
     zero?: boolean
+    /** Fill the area under the line. */
+    fill?: boolean
     label: (v: number) => string
     onCursor: (idx: number | null) => void
   } = $props()
@@ -48,7 +51,7 @@
     return [Math.max(0, min - pad), max + pad]
   }
   const options = $derived.by(() => {
-    void color, sync, span, zero
+    void color, sync, span, zero, fill
     return untrack(
       () =>
         ({
@@ -56,7 +59,7 @@
           padding: [5, 4, 3, 0],
           scales: { ...base(win).scales, y: { range } },
           axes: [xAxis(false), { ...yAxis(label), size: 30, splits: (_u: uPlot, _i: number, min: number, max: number) => niceSplits(min, max, 2) }],
-          series: [{}, line(title, color, zero)],
+          series: [{}, line(title, color, fill)],
           cursor: { ...base(win, sync).cursor, y: false },
         }) as Omit<uPlot.Options, 'width' | 'height'>,
     )

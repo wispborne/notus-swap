@@ -61,7 +61,7 @@ func (a *API) mcpHandler() http.Handler {
 		"One model's median prompt and output speeds on each llama.cpp build and launch command it has run with, newest first, and each command's arguments. Only requests that ran alone with enough tokens count."),
 		a.mcpModelSpeeds)
 	mcp.AddTool(s, tool("hardware_history", "Hardware history",
-		"GPU, CPU, RAM and whole-system readings over a time range: average, lowest and highest watts, temperature, VRAM, use, clock speed, load average, fan speed, RAM and swap for each source, and the energy used. Sources are gpu:<pci> (one card), igpu:<pci> (built-in graphics), gpus (all dedicated cards), cpu (the CPU's power, temperature, clock speed and load average), system (an estimate at the wall), core:<n> (one CPU core's use) and ram (RAM and swap). core:<n>, ram, the load average, fan speed and VRAM temperature come from llama-swap's performance monitor. Set points to also get a series."),
+		"GPU, CPU, RAM and whole-system readings over a time range: average, lowest and highest watts, temperature, VRAM, use, clock speed, load average, fan speed, RAM and swap for each source, and the energy used. Sources are gpu:<pci> (one card), igpu:<pci> (built-in graphics), gpus (all dedicated cards), cpu (the CPU's power, temperature, clock speed and load average), system (an estimate at the wall), core:<n> (one logical processor's use) and ram (RAM and swap). core:<n>, ram, the load average, fan speed and VRAM temperature come from llama-swap's performance monitor. Set points to also get a series."),
 		a.mcpHardware)
 	if a.ReadOnly != nil {
 		mcp.AddTool(s, tool("query_sql", "Query the database",

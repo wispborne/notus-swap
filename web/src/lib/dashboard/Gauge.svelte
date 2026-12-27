@@ -8,6 +8,7 @@
     detail = '',
     warnAt,
     dangerAt,
+    warnShare = false,
     warnNote = 'high',
     segments = [],
     layers = [],
@@ -22,6 +23,8 @@
     warnAt?: number
     /** At or above this value the arc turns red. */
     dangerAt?: number
+    /** The two limits are percentages of the reading's own `max`, not values. */
+    warnShare?: boolean
     warnNote?: string
     /** Splits the arc into one piece per entry, each as wide as its `max`, filled by its own `value`. Used when there is more than one. */
     segments?: { value: number; max: number }[]
@@ -29,9 +32,13 @@
     layers?: { label: string; value: number; max: number; color: string }[]
   } = $props()
 
-  const levelOf = (v: number | null) => (v == null ? 0 : dangerAt != null && v >= dangerAt ? 2 : warnAt != null && v >= warnAt ? 1 : 0)
+  const levelOf = (value: number | null, max: number) => {
+    if (value == null) return 0
+    const v = warnShare ? (max > 0 ? (value / max) * 100 : 0) : value
+    return dangerAt != null && v >= dangerAt ? 2 : warnAt != null && v >= warnAt ? 1 : 0
+  }
   const colorOf = (l: number) => (l === 2 ? 'var(--color-err)' : l === 1 ? 'var(--color-warn)' : color)
-  const level = $derived(levelOf(value))
+  const level = $derived(levelOf(value, max))
   const arcColor = $derived(colorOf(level))
 
   const r = 54, cx = 70, cy = 66
@@ -70,7 +77,7 @@
       const f = g.max > 0 ? Math.max(0, Math.min(1, g.value / g.max)) : 0
       const from = start + cap
       const line = len - 2 * cap
-      const piece = { track: part(from, from + line), fill: f > 0 ? part(from, from + Math.max(0, len * f - 2 * cap)) : '', color: colorOf(levelOf(g.value)) }
+      const piece = { track: part(from, from + line), fill: f > 0 ? part(from, from + Math.max(0, len * f - 2 * cap)) : '', color: colorOf(levelOf(g.value, g.max)) }
       start += len + gap
       return piece
     })
@@ -87,7 +94,7 @@
         const f = fracOf(g)
         const [x0, y0] = at(Math.PI)
         const [x1, y1] = at(Math.PI + f * Math.PI)
-        const l = levelOf(g.value)
+        const l = levelOf(g.value, g.max)
         return { fill: f > 0 ? `M${x0},${y0}A${r},${r} 0 0 1 ${x1},${y1}` : '', color: l ? colorOf(l) : g.color }
       })
   })

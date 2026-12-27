@@ -35,6 +35,7 @@
   import PowerChart from '../lib/dashboard/PowerChart.svelte'
   import RequestsPerBucket from '../lib/dashboard/RequestsPerBucket.svelte'
   import Timeline from '../lib/dashboard/Timeline.svelte'
+  import WidgetSettings, { type SettingGroup } from '../lib/dashboard/WidgetSettings.svelte'
   import CpuChart from '../lib/dashboard/CpuChart.svelte'
   import GpuTable from '../lib/dashboard/GpuTable.svelte'
   import MemoryChart from '../lib/dashboard/MemoryChart.svelte'
@@ -44,8 +45,8 @@
 
   // ---- Widgets and the default layout (12 columns) ----
   type Item = { id: string; x: number; y: number; w: number; h: number }
-  // How a gauge shows more than one GPU: only the highest card, the arc split into one piece per
-  // card, one nested ring per card, or one arc for the total of all cards.
+  // How a gauge shows more than one GPU or server: only the highest, the arc split into one piece
+  // each, all on the one arc, or one arc for the total.
   type GpuMode = 'highest' | 'split' | 'stacked' | 'combined'
   const GPU_MODES: Record<GpuMode, string> = { highest: 'Show highest only', split: 'Split', stacked: 'Stacked', combined: 'Combined' }
   // How a per-model chart shows its legend: each model's shortened name, only its coloured dot (the name
@@ -53,43 +54,147 @@
   type LegendMode = 'names' | 'dots' | 'hidden'
   const LEGEND_MODES: Record<LegendMode, string> = { names: 'Names', dots: 'Dots only', hidden: 'Hidden' }
   // A setting with one answer, such as what a chart shows, and a list of things that can each be
-  // turned off, such as a table's columns.
+  // turned off, such as a table's columns. `none` lets the last one be turned off too. The keys of
+  // a widget's lists are saved in one place, so no two may be the same.
   type Choice = { key: string; title: string; options: Record<string, string>; def: string }
-  type Toggles = { title: string; options: Record<string, string> }
+  type Toggles = { key: string; title: string; options: Record<string, string>; none?: boolean }
   type Widget = {
     title: string
     minW: number
     minH: number
-    gpu?: { modes: GpuMode[]; def: GpuMode }
+    /** Several readings on one gauge: one per GPU, or one per server. */
+    gpu?: { modes: GpuMode[]; def: GpuMode; of?: 'server' }
     legend?: boolean
     choices?: Choice[]
-    toggles?: Toggles
+    toggles?: Toggles[]
+    /** Each server can be turned off, when there is more than one. */
+    servers?: boolean
   }
+  // The values are the amber limits. Red is 10 above for a temperature, and 10 above, up to 98, for a percentage.
+  const warnAt = (unit: string, def: string, ...values: number[]): Choice => ({
+    key: 'warn',
+    title: 'Warning at',
+    options: { ...Object.fromEntries(values.map((v) => [String(v), `${v}${unit}`])), off: 'Off' },
+    def,
+  })
   const LAYER_COLORS = ['#ff7a9a', '#18ffff', '#7aa7ff']
   const WIDGETS: Record<string, Widget> = {
     g_power: { title: 'GPU power', minW: 2, minH: 3, gpu: { modes: ['highest', 'split', 'stacked', 'combined'], def: 'combined' } },
     g_vram: { title: 'VRAM', minW: 2, minH: 3, gpu: { modes: ['highest', 'split', 'stacked', 'combined'], def: 'split' } },
-    g_ram: { title: 'RAM', minW: 2, minH: 3 },
+    g_ram: {
+      title: 'RAM',
+      minW: 2,
+      minH: 3,
+      gpu: { modes: ['highest', 'split', 'stacked', 'combined'], def: 'combined', of: 'server' },
+      choices: [warnAt('%', '85', 75, 85, 95)],
+      servers: true,
+    },
     // Adding temperatures together means nothing, so there is no Combined.
-    g_temp: { title: 'GPU temperature', minW: 2, minH: 3, gpu: { modes: ['highest', 'split', 'stacked'], def: 'stacked' } },
-    g_cpu: { title: 'CPU utilisation', minW: 2, minH: 3 },
-    g_cputemp: { title: 'CPU temperature', minW: 2, minH: 3 },
-    t_energy: { title: 'Energy today', minW: 2, minH: 2 },
-    t_speed: { title: 'Output speed', minW: 2, minH: 2 },
-    t_ttft: { title: 'Time to first token', minW: 2, minH: 2 },
-    t_cache: { title: 'Cache hits', minW: 2, minH: 2 },
-    timeline: { title: 'Timeline', minW: 6, minH: 7 },
-    inflight: { title: 'Active requests', minW: 3, minH: 2 },
-    swaps: { title: 'Model loads', minW: 3, minH: 2 },
-    energy: { title: 'Energy per token by model', minW: 3, minH: 2 },
-    models: { title: 'Models', minW: 6, minH: 3 },
+    g_temp: { title: 'GPU temperature', minW: 2, minH: 3, gpu: { modes: ['highest', 'split', 'stacked'], def: 'stacked' }, choices: [warnAt(' °C', '90', 70, 80, 90)] },
+    g_cpu: {
+      title: 'CPU utilisation',
+      minW: 2,
+      minH: 3,
+      gpu: { modes: ['highest', 'split', 'stacked'], def: 'stacked', of: 'server' },
+      choices: [{ key: 'show', title: 'Show', options: { avg: 'Average', peak: 'Busiest logical processor' }, def: 'avg' }, warnAt('%', 'off', 80, 90, 95)],
+      servers: true,
+    },
+    g_cputemp: {
+      title: 'CPU temperature',
+      minW: 2,
+      minH: 3,
+      gpu: { modes: ['highest', 'split', 'stacked'], def: 'stacked', of: 'server' },
+      choices: [warnAt(' °C', '90', 70, 80, 90)],
+      servers: true,
+    },
+    t_energy: {
+      title: 'Energy today',
+      minW: 2,
+      minH: 2,
+      choices: [
+        { key: 'show', title: 'Show', options: { system: 'Whole system (estimate)', gpus: 'GPUs' }, def: 'system' },
+        { key: 'total', title: 'Range total', options: { show: 'Show', hide: 'Hide' }, def: 'show' },
+      ],
+    },
+    t_speed: {
+      title: 'Output speed',
+      minW: 2,
+      minH: 2,
+      choices: [{ key: 'sort', title: 'Sort by', options: { used: 'Most used', speed: 'Fastest', name: 'Name' }, def: 'used' }],
+    },
+    t_ttft: { title: 'Time to first token', minW: 2, minH: 2, choices: [{ key: 'show', title: 'Show', options: { median: 'Median', avg: 'Average', max: 'Maximum' }, def: 'median' }] },
+    t_cache: { title: 'Cache hits', minW: 2, minH: 2, choices: [{ key: 'show', title: 'Show', options: { pct: 'Percent', tokens: 'Tokens' }, def: 'pct' }] },
+    timeline: {
+      title: 'Timeline',
+      minW: 6,
+      minH: 7,
+      toggles: [
+        {
+          key: 'strips',
+          title: 'Show',
+          options: { lanes: 'Models', power: 'Power', util: 'GPU utilisation', vram: 'VRAM', temp: 'Temperature', fan: 'Fan', speed: 'Output speed' },
+        },
+      ],
+    },
+    inflight: { title: 'Active requests', minW: 3, minH: 2, choices: [{ key: 'text', title: 'Text', options: { show: 'Show', hide: 'Hide' }, def: 'show' }] },
+    swaps: {
+      title: 'Model loads',
+      minW: 3,
+      minH: 2,
+      choices: [
+        { key: 'auto', title: 'Automatic loads', options: { show: 'Show', hide: 'Hide' }, def: 'show' },
+        { key: 'max', title: 'Show at most', options: { '10': '10', '30': '30', '100': '100' }, def: '30' },
+      ],
+    },
+    energy: {
+      title: 'Energy per token by model',
+      minW: 3,
+      minH: 2,
+      choices: [{ key: 'sort', title: 'Sort by', options: { low: 'Lowest first', high: 'Highest first', name: 'Name' }, def: 'low' }],
+    },
+    models: {
+      title: 'Models',
+      minW: 6,
+      minH: 3,
+      choices: [{ key: 'idle', title: 'Idle models with no requests', options: { fold: 'Hide', show: 'Show' }, def: 'fold' }],
+      toggles: [
+        {
+          key: 'columns',
+          title: 'Columns',
+          options: {
+            state: 'State',
+            requests: 'Requests',
+            trend: 'Output speed trend',
+            cache: 'Cache %',
+            out: 'Out t/s',
+            in: 'In t/s',
+            ttft: 'TTFT',
+            jpt: 'J/tok',
+            used: 'Last used',
+            load: 'Load and Unload',
+          },
+        },
+      ],
+    },
     gen: { title: 'Output speed (t/s)', minW: 3, minH: 3, legend: true },
     pp: { title: 'Input speed (t/s)', minW: 3, minH: 3, legend: true },
     ttft: { title: 'Time to first token (s)', minW: 3, minH: 3, legend: true },
     cache: { title: 'Cache hits (%)', minW: 3, minH: 3, legend: true },
     jpt: { title: 'Energy per token (J/tok)', minW: 3, minH: 3, legend: true },
-    rpm: { title: 'Requests', minW: 4, minH: 3 },
-    power: { title: 'Power', minW: 4, minH: 3 },
+    rpm: {
+      title: 'Requests',
+      minW: 4,
+      minH: 3,
+      choices: [
+        {
+          key: 'per',
+          title: 'Interval',
+          options: { auto: 'Automatic', '60': '1 minute', '300': '5 minutes', '900': '15 minutes', '3600': '1 hour', '86400': '1 day' },
+          def: 'auto',
+        },
+      ],
+    },
+    power: { title: 'Power', minW: 4, minH: 3, toggles: [{ key: 'lines', title: 'Show', options: { gpus: 'GPUs', cpu: 'CPU', system: 'Whole system (estimate)' } }] },
     gpus: {
       title: 'GPUs',
       minW: 6,
@@ -98,14 +203,25 @@
         { key: 'label', title: 'Main text', options: { name: 'Name', card: 'Card' }, def: 'name' },
         { key: 'igpu', title: 'Built-in graphics', options: { show: 'Show', hide: 'Hide' }, def: 'show' },
       ],
-      toggles: { title: 'Columns', options: { busy: 'Utilisation', vram: 'VRAM', watts: 'Power', temp: 'Temperature', fan: 'Fan' } },
+      toggles: [{ key: 'columns', title: 'Columns', options: { busy: 'Utilisation', vram: 'VRAM', watts: 'Power', temp: 'Temperature', fan: 'Fan' } }],
     },
     cpu: {
       title: 'CPU',
       minW: 4,
       minH: 4,
-      choices: [{ key: 'show', title: 'Show', options: { both: 'Lines and heatmap', heat: 'Heatmap only', lines: 'Lines only' }, def: 'both' }],
-      toggles: { title: 'Readings', options: { temp: 'Temperature', clock: 'Clock', power: 'Power', load: 'Load average' } },
+      choices: [
+        { key: 'show', title: 'Show', options: { both: 'Lines and heatmap', heat: 'Heatmap only', lines: 'Lines only', none: 'Readings only' }, def: 'both' },
+        // A core's row is the busiest of its logical processors.
+        { key: 'rows', title: 'Heatmap rows', options: { cpu: 'Logical processors', core: 'Cores' }, def: 'cpu' },
+        { key: 'place', title: 'Position of readings', options: { auto: 'Automatic', beside: 'Right', below: 'Bottom' }, def: 'auto' },
+        { key: 'zero', title: 'Scale of readings', options: { fit: 'Automatic', zero: 'Start at 0' }, def: 'fit' },
+        { ...warnAt(' °C', '90', 70, 80, 90), title: 'Temperature warning at' },
+      ],
+      toggles: [
+        { key: 'lines', title: 'Lines', options: { avg: 'Average', busiest: 'Busiest logical processor' } },
+        { key: 'readings', title: 'Readings', options: { temp: 'Temperature', clock: 'Clock', power: 'Power', load: 'Load average' }, none: true },
+      ],
+      servers: true,
     },
     mem: {
       title: 'Memory',
@@ -115,6 +231,7 @@
         { key: 'swap', title: 'Swap', options: { used: 'When used', always: 'Always', never: 'Never' }, def: 'used' },
         { key: 'cache', title: 'Cache', options: { show: 'Show', hide: 'Hide' }, def: 'show' },
       ],
+      servers: true,
     },
   }
   const DEFAULT: Item[] = [
@@ -165,39 +282,64 @@
     const m = opts[id]?.gpu
     return m && g.modes.includes(m) ? m : g.def
   }
-  function setGpuMode(id: string, m: GpuMode) {
-    opts = { ...opts, [id]: { ...opts[id], gpu: m } }
-    settingsFor = null
-    save()
-  }
   const legendMode = (id: string): LegendMode => opts[id]?.legend ?? 'dots'
-  function setLegendMode(id: string, m: LegendMode) {
-    opts = { ...opts, [id]: { ...opts[id], legend: m } }
-    settingsFor = null
-    save()
-  }
   // A widget's answer to one of its choices, or the default.
   const pick = (id: string, key: string): string => {
     const c = WIDGETS[id].choices?.find((c) => c.key === key)
     const v = opts[id]?.pick?.[key]
     return c && v && v in c.options ? v : (c?.def ?? '')
   }
-  function setPick(id: string, key: string, v: string) {
-    opts = { ...opts, [id]: { ...opts[id], pick: { ...opts[id]?.pick, [key]: v } } }
-    settingsFor = null
-    save()
-  }
-  // What a widget shows of its toggles, in their order. The last one can't be turned off.
-  const shown = (id: string): string[] => {
+  // What a widget shows of one of its lists, in the list's order.
+  const shown = (id: string, key: string): string[] => {
     const hide = opts[id]?.hide ?? []
-    return Object.keys(WIDGETS[id].toggles?.options ?? {}).filter((k) => !hide.includes(k))
+    return Object.keys(WIDGETS[id].toggles?.find((t) => t.key === key)?.options ?? {}).filter((k) => !hide.includes(k))
+  }
+  // The servers a widget shows. A server is saved as "server:<id>", with no ID for this one.
+  // When every one left in the list is hidden (such as after one was removed), all are shown.
+  const serverKey = (id: string) => `server:${id}`
+  function onServers<T>(id: string, list: T[], server: (x: T) => string): T[] {
+    const hide = opts[id]?.hide ?? []
+    const left = list.filter((x) => !hide.includes(serverKey(server(x))))
+    return left.length ? left : list
+  }
+  function change(id: string, o: WidgetOpts) {
+    opts = { ...opts, [id]: { ...opts[id], ...o } }
+    save()
   }
   function toggle(id: string, k: string) {
     const hide = opts[id]?.hide ?? []
-    const next = hide.includes(k) ? hide.filter((h) => h !== k) : [...hide, k]
-    if (next.length >= Object.keys(WIDGETS[id].toggles?.options ?? {}).length) return
-    opts = { ...opts, [id]: { ...opts[id], hide: next } }
+    change(id, { hide: hide.includes(k) ? hide.filter((h) => h !== k) : [...hide, k] })
+  }
+  function resetWidget(id: string) {
+    const { [id]: _, ...rest } = opts
+    opts = rest
     save()
+  }
+  const isChanged = (id: string) => {
+    const o = opts[id]
+    return !!o && !!(o.gpu || o.legend || o.hide?.length || Object.keys(o.pick ?? {}).length)
+  }
+
+  // A widget's settings, for its menu.
+  function settingsOf(id: string): SettingGroup[] {
+    const w = WIDGETS[id]
+    const groups: SettingGroup[] = []
+    const one = (title: string, options: Record<string, string>, now: string, def: string, pick: (v: string) => void) =>
+      groups.push({ title, options: Object.entries(options).map(([value, label]) => ({ value, label, on: value === now })), def, pick })
+    const list = (title: string, options: [string, string][], none = false) => {
+      const hide = opts[id]?.hide ?? []
+      groups.push({ title, many: true, none, options: options.map(([value, label]) => ({ value, label, on: !hide.includes(value) })), pick: (k) => toggle(id, k) })
+    }
+    const setPick = (key: string) => (v: string) => change(id, { pick: { ...opts[id]?.pick, [key]: v } })
+    for (const c of w.choices ?? []) one(c.title, c.options, pick(id, c.key), c.def, setPick(c.key))
+    for (const t of w.toggles ?? []) list(t.title, Object.entries(t.options), t.none)
+    if (w.gpu && (w.gpu.of !== 'server' || servers.many)) {
+      const modes = Object.fromEntries(w.gpu.modes.map((m) => [m, GPU_MODES[m]]))
+      one(w.gpu.of === 'server' ? 'With more than one server' : 'With more than one GPU', modes, gpuMode(id), w.gpu.def, (m) => change(id, { gpu: m as GpuMode }))
+    }
+    if (w.legend) one('Legend', LEGEND_MODES, legendMode(id), 'dots', (m) => change(id, { legend: m as LegendMode }))
+    if (w.servers && servers.many) list('Servers', servers.list.map((s) => [serverKey(s.self ? '' : s.id), serverName(s)]))
+    return groups
   }
 
   // ---- Time range and data ----
@@ -390,8 +532,8 @@
   // each card is named by its server, and the numbers cover them all.
   const machines = $derived(
     servers.many
-      ? servers.list.filter((s) => s.self || reachable(s)).map((s) => ({ name: serverName(s), st: s.self ? status.current : (peerStatus.get(s.id)?.current ?? null) }))
-      : [{ name: '', st: status.current }],
+      ? servers.list.filter((s) => s.self || reachable(s)).map((s) => ({ id: s.self ? '' : s.id, name: serverName(s), st: s.self ? status.current : (peerStatus.get(s.id)?.current ?? null) }))
+      : [{ id: '', name: '', st: status.current }],
   )
   const gpus = $derived(machines.flatMap((m) => (m.st?.gpus ?? []).map((g) => (m.name ? { ...g, card: `${m.name} ${g.card}` } : g))))
   const cards = $derived(gpus.filter((g) => !g.integrated))
@@ -401,7 +543,7 @@
   const powerDetail = $derived(allCards.length > 1 ? allCards.map((g) => `${g.card}${g.integrated ? ' (built-in)' : ''}: ${Math.round(g.watts ?? 0)} W`).join('\n') : '')
   const vramUsed = $derived(cards.reduce((s, g) => s + (g.vram_used ?? 0), 0) / 1024 ** 3)
   const vramTotal = $derived(cards.reduce((s, g) => s + (g.vram_total ?? 0), 0) / 1024 ** 3)
-  const withRam = $derived(machines.filter((m) => m.st?.ram_used != null && m.st.ram_total))
+  const withRam = $derived(onServers('g_ram', machines, (m) => m.id).filter((m) => m.st?.ram_used != null && m.st.ram_total))
   const ramUsed = $derived(withRam.length ? withRam.reduce((s, m) => s + m.st!.ram_used!, 0) / 1024 ** 3 : null)
   const ramTotal = $derived(withRam.reduce((s, m) => s + m.st!.ram_total!, 0) / 1024 ** 3)
   const ramDetail = $derived(
@@ -409,23 +551,34 @@
       ? withRam.map((m) => `${m.name}: ${(m.st!.ram_used! / 1024 ** 3).toFixed(1)} of ${(m.st!.ram_total! / 1024 ** 3).toFixed(1)} GB`).join('\n')
       : 'Available RAM includes reclaimable cache',
   )
-  // The CPU gauges show one arc per server, since adding up percentages or
-  // temperatures means nothing. The number is the highest.
-  function cpuGauge(read: (s: Status) => number | null | undefined, max: number, color: string) {
-    const all = machines.flatMap((m) => {
+  // The CPU gauges' readings, one per server. Adding up percentages or temperatures means nothing,
+  // so the number in the middle is the highest.
+  const cpuParts = (id: string, read: (s: Status) => number | null | undefined): Part[] =>
+    onServers(id, machines, (m) => m.id).flatMap((m) => {
       const v = m.st && read(m.st)
-      return v == null ? [] : [{ label: m.name, value: v, max }]
+      return v == null ? [] : [{ card: m.name, value: v, max: 100 }]
     })
-    return {
-      value: all.length ? Math.max(...all.map((p) => p.value)) : null,
-      layers: all.length > 1 ? all.map((p, i) => ({ ...p, color: i === 0 ? color : LAYER_COLORS[(i - 1) % LAYER_COLORS.length] })) : [],
-      all,
-    }
+  const highest = (parts: Part[]) => (parts.length ? Math.max(...parts.map((p) => p.value)) : null)
+  const busyParts = $derived(cpuParts('g_cpu', (s) => (pick('g_cpu', 'show') === 'peak' ? s.cpu_peak : s.cpu_busy)))
+  const cpuBusy = $derived(byMode('g_cpu', C.cpu, busyParts, { value: highest(busyParts), max: 100 }, (p) => p.value))
+  const tempParts = $derived(cpuParts('g_cputemp', (s) => s.cpu_temp_c))
+  const cpuTemp = $derived(byMode('g_cputemp', C.primary, tempParts, { value: highest(tempParts), max: 100 }, (p) => p.value))
+  const perServer = (parts: Part[], unit: string) => (parts.length > 1 ? parts.map((p) => `${p.card}: ${Math.round(p.value)}${unit}`).join('\n') : '')
+  const ram = $derived(
+    byMode(
+      'g_ram',
+      C.ram,
+      withRam.map((m) => ({ card: m.name, value: m.st!.ram_used! / 1024 ** 3, max: m.st!.ram_total! / 1024 ** 3 })),
+      { value: ramUsed, max: ramTotal },
+      (p) => p.value / p.max,
+    ),
+  )
+  // A gauge's amber and red limits, from its Warning at setting.
+  function limits(id: string, percent = false) {
+    const v = pick(id, 'warn')
+    if (v === 'off') return {}
+    return { warnAt: +v, dangerAt: percent ? Math.min(98, +v + 10) : +v + 10 }
   }
-  const cpuBusy = $derived(cpuGauge((s) => s.cpu_busy, 100, C.cpu))
-  const cpuTemp = $derived(cpuGauge((s) => s.cpu_temp_c, 100, C.primary))
-  const perServer = (parts: { label: string; value: number }[], unit: string) =>
-    parts.length > 1 ? parts.map((p) => `${p.label}: ${Math.round(p.value)}${unit}`).join('\n') : ''
   const totalWatts = $derived.by(() => {
     const w = machines.map((m) => m.st?.total_watts).filter((v): v is number => v != null)
     return w.length ? w.reduce((a, b) => a + b, 0) : null
@@ -443,7 +596,7 @@
   const perCard = (f: (g: (typeof cards)[number]) => string) => (cards.length > 1 ? cards.map((g) => `${g.card}: ${f(g)}`).join('\n') : '')
 
 
-  // Gauge settings for a widget that can show several GPUs, following its GPU setting. `whole` is
+  // Gauge settings for a widget that can show several GPUs or servers, following its setting. `whole` is
   // the combined reading, also the number in the middle for Split and Stacked. `rank` picks the
   // card for "Show highest only". The per-card modes show dedicated cards only. In Stacked, the
   // first card takes the widget's colour and the others take `LAYER_COLORS`. These are far from
@@ -496,12 +649,23 @@
 
   const done = $derived((data?.requests ?? []).filter((r) => r.state === 'done'))
   // Models run at very different speeds, so the tile shows each model's own
-  // speed, most used first, rather than one average over all of them.
+  // speed, most used first by default, rather than one average over all of them.
   const genSpeeds = $derived(
-    [...modelStats(data?.requests ?? []).values()].filter((s) => s.genSpeed != null).sort((a, b) => b.requests - a.requests),
+    [...modelStats(data?.requests ?? []).values()]
+      .filter((s) => s.genSpeed != null)
+      .sort((a, b) => {
+        const by = pick('t_speed', 'sort')
+        if (by === 'name') return modelLabel(a.model).localeCompare(modelLabel(b.model))
+        return by === 'speed' ? b.genSpeed! - a.genSpeed! : b.requests - a.requests
+      }),
   )
   const genNames = $derived(splitShared(genSpeeds.map((s) => modelLabel(s.model))))
-  const ttftP50 = $derived(median(done.map(ttftOf).filter((v): v is number => v != null)))
+  const ttfts = $derived(done.map(ttftOf).filter((v): v is number => v != null))
+  const ttftShown = $derived.by(() => {
+    const by = pick('t_ttft', 'show')
+    if (!ttfts.length || by === 'median') return median(ttfts)
+    return by === 'max' ? ttfts.reduce((a, b) => Math.max(a, b)) : ttfts.reduce((a, b) => a + b, 0) / ttfts.length
+  })
   const cacheHit = $derived(cacheRate(done))
   const cacheTokens = $derived(done.reduce((s, r) => s + (r.cached_tokens ?? 0), 0))
   const kwh = (wh: number | null | undefined) => (wh == null ? '–' : wh >= 1000 ? `${(wh / 1000).toFixed(2)} kWh` : `${Math.round(wh)} Wh`)
@@ -547,57 +711,29 @@
     {@const w = WIDGETS[it.id]}
     <!-- While its settings menu is open, a widget lets the menu hang out below it, above the widgets around it. -->
     <div class="grid-stack-item {settingsFor === it.id ? 'z-30' : ''}" {...{ 'gs-id': it.id, 'gs-x': it.x, 'gs-y': it.y, 'gs-w': it.w, 'gs-h': it.h, 'gs-min-w': w.minW, 'gs-min-h': w.minH }}>
-      <div class="grid-stack-item-content flex flex-col {settingsFor === it.id ? 'overflow-visible!' : 'overflow-hidden!'} rounded-lg border bg-panel {editing ? 'border-primary/50' : 'border-line'}">
+      <div class="grid-stack-item-content group/widget flex flex-col {settingsFor === it.id ? 'overflow-visible!' : 'overflow-hidden!'} rounded-lg border bg-panel {editing ? 'border-primary/50' : 'border-line'}">
         <div class="flex h-6 flex-none items-center gap-1.5 px-2.5 pt-1 text-xs text-muted">
           {#if editing}<span class="drag-handle cursor-grab text-dim select-none" title="Drag to move">⠿</span>{/if}
           <span class="truncate font-semibold text-text">{w.title}</span>
           <span class="flex-1"></span>
-          {#if editing && (w.gpu || w.legend || w.choices || w.toggles)}
-            <button class="px-1 {settingsFor === it.id ? 'text-primary' : 'text-dim hover:text-text'}" title="Settings" onclick={() => (settingsFor = settingsFor === it.id ? null : it.id)}>⚙&#xFE0E;</button>
-          {/if}
+          <!-- Shown while the mouse is over the widget, and all the time in Edit layout. -->
+          <button
+            data-widget-gear
+            class="hidden size-[18px] flex-none items-center justify-center rounded focus-visible:opacity-100 md:flex {settingsFor === it.id ? 'text-primary' : 'text-dim hover:text-text'} {editing || settingsFor === it.id ? '' : 'opacity-0 group-hover/widget:opacity-100'}"
+            title="Options"
+            aria-label="{w.title} options"
+            aria-expanded={settingsFor === it.id}
+            onclick={() => (settingsFor = settingsFor === it.id ? null : it.id)}
+          >
+            <!-- A gear: a ring with eight teeth, on a 12-pixel grid. -->
+            <svg viewBox="0 0 12 12" width="12" height="12" class="block" fill="currentColor" aria-hidden="true">
+              <path fill-rule="evenodd" d="M5 0h2v2.1l1.4.6 1.5-1.5 1.4 1.4-1.5 1.5.6 1.4H12v2H9.9l-.6 1.4 1.5 1.5-1.4 1.4-1.5-1.5-1.4.6V12H5V9.9l-1.4-.6-1.5 1.5-1.4-1.4 1.5-1.5L1.6 7H0V5h1.6l.6-1.4L.7 2.1 2.1.7l1.5 1.5L5 1.6zM6 4a2 2 0 1 0 0 4a2 2 0 1 0 0-4z" />
+            </svg>
+          </button>
           {#if editing}<button class="px-1 text-dim hover:text-err" title="Remove" onclick={() => remove(it.id)}>✕</button>{/if}
         </div>
-        {#if editing && w.gpu && settingsFor === it.id}
-          <div class="absolute top-6 right-1 z-20 min-w-40 rounded-md border border-line bg-panel py-1 text-xs shadow-lg">
-            <div class="px-3 pb-1 text-dim">With more than one GPU</div>
-            {#each w.gpu.modes as m}
-              <button class="flex w-full items-center gap-2 px-3 py-1 text-left hover:bg-hover" onclick={() => setGpuMode(it.id, m)}>
-                <span class="w-3 text-primary">{gpuMode(it.id) === m ? '✓' : ''}</span>{GPU_MODES[m]}{#if m === w.gpu.def}<span class="text-dim">(default)</span>{/if}
-              </button>
-            {/each}
-          </div>
-        {/if}
-        {#if editing && w.legend && settingsFor === it.id}
-          <div class="absolute top-6 right-1 z-20 min-w-40 rounded-md border border-line bg-panel py-1 text-xs shadow-lg">
-            <div class="px-3 pb-1 text-dim">Legend</div>
-            {#each Object.entries(LEGEND_MODES) as [m, label]}
-              <button class="flex w-full items-center gap-2 px-3 py-1 text-left hover:bg-hover" onclick={() => setLegendMode(it.id, m as LegendMode)}>
-                <span class="w-3 text-primary">{legendMode(it.id) === m ? '✓' : ''}</span>{label}{#if m === 'dots'}<span class="text-dim">(default)</span>{/if}
-              </button>
-            {/each}
-          </div>
-        {/if}
-        {#if editing && (w.choices || w.toggles) && settingsFor === it.id}
-          <div class="absolute top-6 right-1 z-20 min-w-44 rounded-md border border-line bg-panel py-1 text-xs shadow-lg">
-            {#each w.choices ?? [] as c, i}
-              <div class="px-3 pb-1 text-dim {i ? 'mt-1 border-t border-line pt-1.5' : ''}">{c.title}</div>
-              {#each Object.entries(c.options) as [v, label]}
-                <button class="flex w-full items-center gap-2 px-3 py-1 text-left hover:bg-hover" onclick={() => setPick(it.id, c.key, v)}>
-                  <span class="w-3 text-primary">{pick(it.id, c.key) === v ? '✓' : ''}</span>{label}{#if v === c.def}<span class="text-dim">(default)</span>{/if}
-                </button>
-              {/each}
-            {/each}
-            {#if w.toggles}
-              {@const on = shown(it.id)}
-              <div class="px-3 pb-1 text-dim {w.choices ? 'mt-1 border-t border-line pt-1.5' : ''}">{w.toggles.title}</div>
-              {#each Object.entries(w.toggles.options) as [k, label]}
-                {@const last = on.length === 1 && on[0] === k}
-                <button class="flex w-full items-center gap-2 px-3 py-1 text-left {last ? 'cursor-default text-dim' : 'hover:bg-hover'}" title={last ? 'At least one must be shown' : ''} onclick={() => toggle(it.id, k)}>
-                  <span class="w-3 text-primary">{on.includes(k) ? '✓' : ''}</span>{label}
-                </button>
-              {/each}
-            {/if}
-          </div>
+        {#if settingsFor === it.id}
+          <WidgetSettings groups={settingsOf(it.id)} changed={isChanged(it.id)} reset={() => resetWidget(it.id)} close={() => (settingsFor = null)} />
         {/if}
         <div class="min-h-0 flex-1 px-2.5 pt-1 pb-2">
           {#if it.id === 'g_power'}
@@ -605,19 +741,21 @@
           {:else if it.id === 'g_vram'}
             <Gauge value={vram.value} max={vram.max} unit="GB" label={withCard('VRAM used', vram.card)} color={C.vram} segments={vram.segments} layers={vram.layers} detail={perCard((g) => `${((g.vram_used ?? 0) / GB).toFixed(1)} GB`)} />
           {:else if it.id === 'g_ram'}
-            <Gauge value={ramUsed} max={ramTotal} unit="GB" label="RAM in use" color={C.ram} detail={ramDetail} warnAt={ramTotal * 0.85} dangerAt={ramTotal * 0.95} warnNote="nearly full" />
+            {@const at = limits('g_ram', true)}
+            <Gauge value={ram.value} max={ram.max} unit="GB" label={withCard('RAM in use', ram.card)} color={C.ram} segments={ram.segments} layers={ram.layers} detail={ramDetail} warnAt={at.warnAt} dangerAt={at.dangerAt} warnShare warnNote="nearly full" />
           {:else if it.id === 'g_temp'}
-            <Gauge value={gpuTemp.value} max={110} unit="°C" label={cards.length > 1 ? withCard('hottest GPU', gpuTemp.card) : 'GPU hotspot'} color={C.primary} segments={gpuTemp.segments} layers={gpuTemp.layers} detail={perCard((g) => `${Math.round(g.temp_c ?? 0)} °C`)} warnAt={90} dangerAt={100} />
+            <Gauge value={gpuTemp.value} max={110} unit="°C" label={cards.length > 1 ? withCard('hottest GPU', gpuTemp.card) : 'GPU hotspot'} color={C.primary} segments={gpuTemp.segments} layers={gpuTemp.layers} detail={perCard((g) => `${Math.round(g.temp_c ?? 0)} °C`)} {...limits('g_temp')} />
           {:else if it.id === 'g_cpu'}
-            <Gauge value={cpuBusy.value} max={100} unit="%" label="CPU utilisation" color={C.cpu} layers={cpuBusy.layers} detail={perServer(cpuBusy.all, '%')} />
+            <Gauge value={cpuBusy.value} max={100} unit="%" label={withCard(pick('g_cpu', 'show') === 'peak' ? 'Busiest logical processor' : 'CPU utilisation', cpuBusy.card)} color={C.cpu} segments={cpuBusy.segments} layers={cpuBusy.layers} detail={perServer(busyParts, '%')} {...limits('g_cpu', true)} />
           {:else if it.id === 'g_cputemp'}
-            <Gauge value={cpuTemp.value} max={100} unit="°C" label="CPU temperature" color={C.primary} layers={cpuTemp.layers} detail={cpuTemp.value == null ? 'Not reported by this system' : perServer(cpuTemp.all, ' °C')} warnAt={90} dangerAt={100} />
+            <Gauge value={cpuTemp.value} max={100} unit="°C" label={withCard('CPU temperature', cpuTemp.card)} color={C.primary} segments={cpuTemp.segments} layers={cpuTemp.layers} detail={cpuTemp.value == null ? 'Not reported by this system' : perServer(tempParts, ' °C')} {...limits('g_cputemp')} />
           {:else if it.id === 't_energy'}
-            <div class="text-[26px] leading-tight font-semibold num">{data?.energy.today_system_wh != null ? `≈ ${kwh(data.energy.today_system_wh)}` : kwh(data?.energy.today_gpu_wh)}</div>
+            {@const system = pick('t_energy', 'show') === 'system'}
+            <div class="text-[26px] leading-tight font-semibold num">{system && data?.energy.today_system_wh != null ? `≈ ${kwh(data.energy.today_system_wh)}` : kwh(data?.energy.today_gpu_wh)}</div>
             <div class="text-[11px] text-muted">
-              {data?.energy.today_system_wh != null ? `whole system (estimate) · GPUs ${kwh(data?.energy.today_gpu_wh)}` : 'GPUs'}
+              {system && data?.energy.today_system_wh != null ? `whole system (estimate) · GPUs ${kwh(data?.energy.today_gpu_wh)}` : 'GPUs'}
             </div>
-            <div class="text-[11px] text-muted">Range total: {kwh(data?.energy.range_system_wh ?? data?.energy.range_gpu_wh)}</div>
+            {#if pick('t_energy', 'total') === 'show'}<div class="text-[11px] text-muted">Range total: {kwh((system ? data?.energy.range_system_wh : null) ?? data?.energy.range_gpu_wh)}</div>{/if}
           {:else if it.id === 't_speed'}
             {#if genSpeeds.length <= 1}
               <div class="text-[26px] leading-tight font-semibold num">{num(genSpeeds[0]?.genSpeed, 1)} <span class="text-sm font-normal text-muted">t/s</span></div>
@@ -645,23 +783,28 @@
               <div class="text-[11px] text-muted">Average per model for this range</div>
             {/if}
           {:else if it.id === 't_ttft'}
-            <div class="text-[26px] leading-tight font-semibold num">{duration(ttftP50)}</div>
-            <div class="text-[11px] text-muted">Median for this range</div>
+            <div class="text-[26px] leading-tight font-semibold num">{duration(ttftShown)}</div>
+            <div class="text-[11px] text-muted">{WIDGETS.t_ttft.choices![0].options[pick('t_ttft', 'show')]} for this range</div>
           {:else if it.id === 't_cache'}
-            <div class="text-[26px] leading-tight font-semibold num">{pct(cacheHit)}</div>
-            <div class="text-[11px] text-muted">of prompt tokens reused · {cacheTokens.toLocaleString('en-US')} tokens</div>
+            {#if pick('t_cache', 'show') === 'tokens'}
+              <div class="text-[26px] leading-tight font-semibold num">{cacheTokens.toLocaleString('en-US')}</div>
+              <div class="text-[11px] text-muted">prompt tokens reused · {pct(cacheHit)}</div>
+            {:else}
+              <div class="text-[26px] leading-tight font-semibold num">{pct(cacheHit)}</div>
+              <div class="text-[11px] text-muted">of prompt tokens reused · {cacheTokens.toLocaleString('en-US')} tokens</div>
+            {/if}
           {:else if !data}
             <div class="text-muted">Loading…</div>
           {:else if it.id === 'timeline'}
-            <Timeline {data} />
+            <Timeline {data} strips={shown('timeline', 'strips')} />
           {:else if it.id === 'inflight'}
-            <Lists kind="inflight" {data} />
+            <Lists kind="inflight" {data} preview={pick('inflight', 'text') === 'show'} />
           {:else if it.id === 'swaps'}
-            <Lists kind="swaps" {data} />
+            <Lists kind="swaps" {data} auto={pick('swaps', 'auto') === 'show'} max={+pick('swaps', 'max')} />
           {:else if it.id === 'energy'}
-            <Lists kind="energy" {data} />
+            <Lists kind="energy" {data} sort={pick('energy', 'sort') as 'low' | 'high' | 'name'} />
           {:else if it.id === 'models'}
-            <ModelsTable {data} known={knownModels.filter((m) => privacy.visible(m.model))} />
+            <ModelsTable {data} known={knownModels.filter((m) => privacy.visible(m.model))} columns={shown('models', 'columns')} idle={pick('models', 'idle') === 'show'} />
           {:else if it.id === 'gen'}
             <ModelScatter {data} legend={legendMode(it.id)} value={(r) => r.predicted_per_second} format={(v) => v.toFixed(1)} unit=" t/s" />
           {:else if it.id === 'pp'}
@@ -673,17 +816,17 @@
           {:else if it.id === 'jpt'}
             <ModelScatter {data} legend={legendMode(it.id)} value={(r) => (r.energy_j != null && r.completion_tokens ? r.energy_j / r.completion_tokens : null)} format={(v) => (v < 10 ? v.toFixed(2) : v.toFixed(1))} unit=" J/tok" log />
           {:else if it.id === 'rpm'}
-            <RequestsPerBucket {data} />
+            <RequestsPerBucket {data} per={pick('rpm', 'per')} />
           {:else if it.id === 'power'}
-            <PowerChart {data} />
+            <PowerChart {data} lines={shown('power', 'lines')} />
           {:else if it.id === 'gpus'}
-            <GpuTable {data} columns={shown('gpus')} igpu={pick('gpus', 'igpu') === 'show'} byName={pick('gpus', 'label') === 'name'} />
+            <GpuTable {data} columns={shown('gpus', 'columns')} igpu={pick('gpus', 'igpu') === 'show'} byName={pick('gpus', 'label') === 'name'} />
           {:else if it.id === 'cpu' || it.id === 'mem'}
-            {@const hosts = hostsOf(data)}
+            {@const hosts = onServers(it.id, hostsOf(data), (h) => h.prefix.slice(0, -1))}
             <div class="flex h-full flex-col gap-2">
               {#each hosts as h (h.prefix)}
                 <div class="min-h-0 flex-1">
-                  {#if it.id === 'cpu'}<CpuChart {data} host={h} named={hosts.length > 1} show={pick('cpu', 'show') as 'both' | 'heat' | 'lines'} readings={shown('cpu')} />{:else}<MemoryChart {data} host={h} named={hosts.length > 1} swap={pick('mem', 'swap') as 'used' | 'always' | 'never'} cache={pick('mem', 'cache') === 'show'} />{/if}
+                  {#if it.id === 'cpu'}<CpuChart {data} host={h} named={!!data.hosts} {hosts} show={pick('cpu', 'show') as 'both' | 'heat' | 'lines' | 'none'} lines={shown('cpu', 'lines')} readings={shown('cpu', 'readings')} perCore={pick('cpu', 'rows') === 'core'} place={pick('cpu', 'place') as 'auto' | 'beside' | 'below'} fromZero={pick('cpu', 'zero') === 'zero'} warnAt={pick('cpu', 'warn') === 'off' ? Infinity : +pick('cpu', 'warn')} />{:else}<MemoryChart {data} host={h} named={!!data.hosts} swap={pick('mem', 'swap') as 'used' | 'always' | 'never'} cache={pick('mem', 'cache') === 'show'} />{/if}
                 </div>
               {/each}
             </div>

@@ -5,7 +5,8 @@
   import { align, type DashboardData } from './data'
   import UChart from './UChart.svelte'
 
-  let { data }: { data: DashboardData } = $props()
+  // `lines` lists the lines shown: gpus, cpu and system.
+  let { data, lines }: { data: DashboardData; lines: string[] } = $props()
 
   const win: Window = { from: 0, to: 0 }
   $effect.pre(() => {
@@ -19,7 +20,7 @@
       ['gpus', 'GPUs', C.power, true],
       ['cpu', 'CPU', C.cpu, false],
       ['system', 'whole system (estimate)', C.system, false],
-    ].filter(([src]) => a.bySource.has(src as string)) as [string, string, string, boolean][],
+    ].filter(([src]) => lines.includes(src as string) && a.bySource.has(src as string)) as [string, string, string, boolean][],
   )
   const key = $derived(shown.map((s) => s[0]).join(','))
   // Rebuilt only when the lines shown change; untrack keeps other reads from rebuilding it.

@@ -8,8 +8,10 @@
   import { modelStats, type DashboardData } from './data'
 
   // Every model llama-swap knows, with its numbers over the range and a
-  // load or unload button.
-  let { data, known }: { data: DashboardData; known: RunningModel[] } = $props()
+  // load or unload button. `columns` lists the columns shown after the name.
+  // `idle` shows models with no requests in the range without a click.
+  let { data, known, columns, idle = false }: { data: DashboardData; known: RunningModel[]; columns: string[]; idle?: boolean } = $props()
+  const has = $derived(new Set(columns))
 
   const stats = $derived(modelStats(data.requests))
   // Known models first (in llama-swap's order), then any others seen in requests.
@@ -25,8 +27,8 @@
   // the models with numbers fit in the widget.
   const quiet = (r: (typeof rows)[number]) => r.state === 'stopped' && !r.s?.requests
   let showQuiet = $state(false)
-  const shown = $derived(showQuiet ? rows : rows.filter((r) => !quiet(r)))
-  const quietCount = $derived(rows.filter(quiet).length)
+  const shown = $derived(showQuiet || idle ? rows : rows.filter((r) => !quiet(r)))
+  const quietCount = $derived(idle ? 0 : rows.filter(quiet).length)
 
   let busy = $state<string | null>(null)
   async function act(model: string, action: 'load' | 'unload') {
@@ -62,43 +64,50 @@
   <table class="w-full border-collapse text-[12.5px]">
     <thead class="sticky top-0 bg-panel">
       <tr class="border-b border-line text-left text-[11px] text-dim">
-        <th class={th}>Model</th><th class={th}>State</th><th class="{th} text-right">Requests</th><th class={th}>Output speed trend</th>
-        <th class="{th} text-right" title="Share of prompt tokens reused from the cache">Cache %</th>
-        <th class="{th} text-right">Out t/s</th><th class="{th} text-right">In t/s</th><th class="{th} text-right" title="Median time to first token">TTFT</th>
-        <th class="{th} text-right">J/tok</th><th class={th}>Last used</th><th class={th}></th>
+        <th class={th}>Model</th>
+        {#if has.has('state')}<th class={th}>State</th>{/if}
+        {#if has.has('requests')}<th class="{th} text-right">Requests</th>{/if}
+        {#if has.has('trend')}<th class={th}>Output speed trend</th>{/if}
+        {#if has.has('cache')}<th class="{th} text-right" title="Share of prompt tokens reused from the cache">Cache %</th>{/if}
+        {#if has.has('out')}<th class="{th} text-right">Out t/s</th>{/if}
+        {#if has.has('in')}<th class="{th} text-right">In t/s</th>{/if}
+        {#if has.has('ttft')}<th class="{th} text-right" title="Median time to first token">TTFT</th>{/if}
+        {#if has.has('jpt')}<th class="{th} text-right">J/tok</th>{/if}
+        {#if has.has('used')}<th class={th}>Last used</th>{/if}
+        {#if has.has('load')}<th class={th}></th>{/if}
       </tr>
     </thead>
     <tbody>
       {#each shown as r (r.model)}
         <tr class="border-b border-line-soft [&>td]:px-2 [&>td]:py-1 [&>td]:whitespace-nowrap">
           <td><ModelMark model={r.model} class="relative top-px mr-[5px]" /><b class="font-semibold" title={modelTitle(r.model)}>{modelLabel(r.model)}</b></td>
-          <td><span class="rounded-full px-1.5 text-[11px] font-semibold {pill[r.state] ?? 'text-dim'}">{r.state === 'stopped' ? 'idle' : r.state}</span></td>
-          <td class="num text-right">{r.s?.requests ?? 0}</td>
-          <td>
+          {#if has.has('state')}<td><span class="rounded-full px-1.5 text-[11px] font-semibold {pill[r.state] ?? 'text-dim'}">{r.state === 'stopped' ? 'idle' : r.state}</span></td>{/if}
+          {#if has.has('requests')}<td class="num text-right">{r.s?.requests ?? 0}</td>{/if}
+          {#if has.has('trend')}<td>
             {#if r.s && r.s.speedTrend.length > 1}
               <svg width="100" height="20"><path d={spark(r.s.speedTrend)} fill="none" stroke={modelColor(r.model)} stroke-width="1.4" /></svg>
             {/if}
-          </td>
-          <td class="num text-right">{pct(r.s?.cacheRate)}</td>
-          <td class="num text-right">{num(r.s?.genSpeed, 1)}</td>
-          <td class="num text-right">{num(r.s?.promptSpeed)}</td>
-          <td class="num text-right">{duration(r.s?.ttftP50)}</td>
-          <td class="num text-right">{r.s?.joulesPerToken != null ? r.s.joulesPerToken.toFixed(2) : '–'}</td>
-          <td class="text-muted">{r.s?.lastUsed ? when(r.s.lastUsed) : '–'}</td>
-          <td class="text-right">
+          </td>{/if}
+          {#if has.has('cache')}<td class="num text-right">{pct(r.s?.cacheRate)}</td>{/if}
+          {#if has.has('out')}<td class="num text-right">{num(r.s?.genSpeed, 1)}</td>{/if}
+          {#if has.has('in')}<td class="num text-right">{num(r.s?.promptSpeed)}</td>{/if}
+          {#if has.has('ttft')}<td class="num text-right">{duration(r.s?.ttftP50)}</td>{/if}
+          {#if has.has('jpt')}<td class="num text-right">{r.s?.joulesPerToken != null ? r.s.joulesPerToken.toFixed(2) : '–'}</td>{/if}
+          {#if has.has('used')}<td class="text-muted">{r.s?.lastUsed ? when(r.s.lastUsed) : '–'}</td>{/if}
+          {#if has.has('load')}<td class="text-right">
             {#if r.state === 'ready' || r.state === 'starting'}
               <button class="rounded border border-line bg-panel2 px-2 text-xs hover:border-primary disabled:opacity-50" disabled={busy === r.model} onclick={() => act(r.model, 'unload')}>Unload</button>
             {:else if r.state === 'stopped'}
               <button class="rounded border border-line bg-panel2 px-2 text-xs hover:border-primary disabled:opacity-50" disabled={busy === r.model} onclick={() => act(r.model, 'load')}>Load</button>
             {/if}
-          </td>
+          </td>{/if}
         </tr>
       {:else}
-        {#if !quietCount}<tr><td colspan="11" class="px-2 py-4 text-center text-muted">No models yet.</td></tr>{/if}
+        {#if !quietCount}<tr><td colspan={columns.length + 1} class="px-2 py-4 text-center text-muted">No models yet.</td></tr>{/if}
       {/each}
       {#if quietCount}
         <tr>
-          <td colspan="11" class="px-2 py-1">
+          <td colspan={columns.length + 1} class="px-2 py-1">
             <button class="text-xs text-muted hover:text-text" onclick={() => (showQuiet = !showQuiet)}>
               {showQuiet ? 'Hide' : 'Show'} {quietCount} idle {quietCount === 1 ? 'model' : 'models'} with no requests in this range
             </button>
