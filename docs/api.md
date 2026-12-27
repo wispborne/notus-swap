@@ -27,7 +27,7 @@ Other clients take the same address as an HTTP (Streamable HTTP) server. It need
 |---|---|
 | `list_requests` | Recorded requests, newest first, with the same filters as `GET /notus/api/requests`. Times can be RFC 3339 or a plain date. |
 | `get_request` | One request: its body, the answer, the thinking and tool calls. Long texts are cut in the middle to `max_chars` (6,000 unless set), so the start and the end both stay. |
-| `current_status` | llama-swap's state, loaded models, each GPU, CPU and system watts, RAM, and the requests running. |
+| `current_status` | llama-swap's state, loaded models, each GPU, CPU and system watts, the CPU's use, load average, temperature and clock, RAM, and the requests running. |
 | `model_stats` | Every configured model with its state, totals, speeds and capabilities. |
 | `model_events` | One model's loads and unloads. |
 | `model_speeds` | One model's speeds on each llama.cpp build and launch command. |
@@ -170,8 +170,9 @@ curl -s --compressed 'http://llm.example.com/notus/api/dashboard?range=24h'
 
 `range` is `15m`, `1h`, `6h`, `24h`, `7d`, `30d` or `all`. `from` and `to` (unix ms) replace it with an exact span. Buckets sit on whole multiples of `bucket_s`, so two servers asked for the same span return matching buckets. The answer is gzipped when the client accepts it.
 
-- `series`: hardware samples, averaged into about 600 buckets of `bucket_s` seconds. Each point has `t` (unix **seconds**), `source` and `kind`, and only the readings its source reported: `watts`, `temp_c`, `vram_used`, `vram_total`, `busy`, `fan` (percent), `mem_temp_c` (VRAM temperature), `mem_used`, `mem_free`, `mem_total`, `swap_used` and `swap_total` (bytes). Sources are `gpu:<pci>` (one card), `igpu:<pci>` (built-in graphics), `gpus` (all dedicated cards added up), `cpu` (CPU power), `system` (an estimate of the whole machine at the wall), `core:<n>` (one CPU core's `busy`) and `ram` (RAM and swap).
-  - `core:<n>`, `ram`, and a card's `fan` and `mem_temp_c` are copied from llama-swap's own performance monitor (llama-swap v278 or later). It reads every 5 s or more, so these are missing from some buckets. It reads GPUs only while a model is loaded, unless its config sets `performance.disableIdlePause`.
+- `series`: hardware samples, averaged into about 600 buckets of `bucket_s` seconds. Each point has `t` (unix **seconds**), `source` and `kind`, and only the readings its source reported: `watts`, `temp_c`, `vram_used`, `vram_total`, `busy`, `fan` (percent), `mem_temp_c` (VRAM temperature), `mem_used`, `mem_free`, `mem_total`, `swap_used` and `swap_total` (bytes), `clock_mhz` (the CPU cores' average clock) and `load` (the 1-minute load average). Sources are `gpu:<pci>` (one card), `igpu:<pci>` (built-in graphics), `gpus` (all dedicated cards added up), `cpu` (the CPU's `watts`, `temp_c`, `clock_mhz` and `load`), `system` (an estimate of the whole machine at the wall), `core:<n>` (one CPU core's `busy`) and `ram` (RAM and swap).
+  - `core:<n>`, `ram`, the CPU's `load`, and a card's `fan` and `mem_temp_c` are copied from llama-swap's own performance monitor (llama-swap v278 or later). It reads every 5 s or more, so these are missing from some buckets. It reads GPUs only while a model is loaded, unless its config sets `performance.disableIdlePause`.
+  - The CPU's `temp_c` and `clock_mhz` are read every 5 s, so they are missing from some buckets too. Windows reports no temperature and no load average.
 - `perf_problem`: why there are no `core:` and `ram` readings, when llama-swap answers but can't give them. Left out otherwise.
 - `cards`: the name of each `gpu:` and `igpu:` source.
 - `requests`: every request in the range, with timing, token, speed and energy fields only.
@@ -184,7 +185,7 @@ Samples are kept every second for 24 hours, every minute for 30 days, and every 
 
 | Endpoint | Returns |
 |---|---|
-| `GET /notus/api/status` | llama-swap's state and each model's state, each GPU's reading, CPU and system watts, RAM, and requests in flight. Cheap to call often; the web UI calls it every 2 seconds. |
+| `GET /notus/api/status` | llama-swap's state and each model's state, each GPU's reading, CPU and system watts, the CPU's use, load average, temperature and clock (`cpu_busy`, `cpu_load`, `cpu_temp_c`, `cpu_clock_mhz`), RAM, and requests in flight. Cheap to call often; the web UI calls it every 2 seconds. |
 | `GET /notus/api/health` | `{"ok": true, "version": "..."}`, plus `restarting` while a restart waits for requests to finish. Also `server_id` (made the first time the server starts), `peer_api`, `name` (the app title, or empty), `now` (the server's clock, unix ms) and `palette_used` (how many of its config models have each automatic colour), which other notus-swap servers read. |
 | `GET /notus/api/peers` | The Servers list, in order: `{"self": "<this server's ID>", "servers": [...]}`. Each server has `id`, `name`, `url` (empty for this server), `self`, `state` (`online`, `checking`, `offline`, `wrong_server`, `not_notus` or `needs_update`), and, for other servers, `since`, `last_seen`, `version`, `clock_gap_ms` and `error`. The first server is the primary. |
 | `GET /notus/api/system` | notus-swap's version, update state, changelog, retention settings and database size. |

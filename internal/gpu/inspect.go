@@ -131,6 +131,7 @@ func inspectCard(path string) CardDetail {
 		}
 	}
 	d.PCI = c.pci
+	c.describe()
 	r := c.read()
 	d.Reading = &r
 	d.Kind, d.Why = kind(r)

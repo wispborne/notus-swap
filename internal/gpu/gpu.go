@@ -51,6 +51,14 @@ type card struct {
 	hwmon string // .../device/hwmon/hwmonM, may be ""
 	pci   string
 	label string
+
+	// What doesn't change from one second to the next. describe fills these
+	// in, so read opens as few files as it can.
+	power      string // the power reading's file, may be ""
+	powerLabel string
+	powerCap   *float64
+	temp       string // the temperature reading's file, may be ""
+	vramTotal  *int64
 }
 
 // Find lists the AMD cards under root, normally /sys/class/drm. A card
@@ -83,6 +91,7 @@ func find(root string, known map[string]string) []card {
 				c.pci = strings.TrimSpace(v)
 			}
 		}
+		c.describe()
 		cards = append(cards, c)
 	}
 	sort.Slice(cards, func(i, j int) bool {
@@ -91,43 +100,53 @@ func find(root string, known map[string]string) []card {
 	return cards
 }
 
+// describe picks the card's sensor files, and reads the values that stay the
+// same: the power limit, the power sensor's label and the VRAM size.
+func (c *card) describe() {
+	c.vramTotal = asInt(readNum(filepath.Join(c.dev, "mem_info_vram_total")))
+	if c.hwmon == "" {
+		return
+	}
+	// power1_average on most cards, power1_input on some newer ones.
+	c.power = filepath.Join(c.hwmon, "power1_average")
+	if readNum(c.power) == nil {
+		c.power = filepath.Join(c.hwmon, "power1_input")
+	}
+	c.powerCap = scaled(readNum(filepath.Join(c.hwmon, "power1_cap")), 1e-6)
+	c.powerLabel = strings.TrimSpace(readString(filepath.Join(c.hwmon, "power1_label")))
+	c.temp = c.tempFile()
+}
+
+// read reads the values that change. Power is in microwatts and temperature
+// in millidegrees.
 func (c card) read() Reading {
-	r := Reading{Card: c.name, PCI: c.pci, Name: c.label}
-	if c.hwmon != "" {
-		// power1_average on most cards, power1_input on some newer ones. Microwatts.
-		r.Watts = scaled(readNum(filepath.Join(c.hwmon, "power1_average")), 1e-6)
-		if r.Watts == nil {
-			r.Watts = scaled(readNum(filepath.Join(c.hwmon, "power1_input")), 1e-6)
-		}
-		r.PowerCapW = scaled(readNum(filepath.Join(c.hwmon, "power1_cap")), 1e-6)
-		r.PowerLabel = strings.TrimSpace(readString(filepath.Join(c.hwmon, "power1_label")))
-		r.TempC = c.temp()
+	r := Reading{Card: c.name, PCI: c.pci, Name: c.label, PowerCapW: c.powerCap, PowerLabel: c.powerLabel, VRAMTotal: c.vramTotal}
+	if c.power != "" {
+		r.Watts = scaled(readNum(c.power), 1e-6)
+	}
+	if c.temp != "" {
+		r.TempC = scaled(readNum(c.temp), 1e-3)
 	}
 	r.VRAMUsed = asInt(readNum(filepath.Join(c.dev, "mem_info_vram_used")))
-	r.VRAMTotal = asInt(readNum(filepath.Join(c.dev, "mem_info_vram_total")))
 	r.BusyPercent = readNum(filepath.Join(c.dev, "gpu_busy_percent"))
 	r.Integrated = r.VRAMTotal != nil && *r.VRAMTotal < integratedBelow
 	return r
 }
 
-// temp prefers the "junction" sensor, then "edge", then temp1. Millidegrees.
-func (c card) temp() *float64 {
-	var edge, first *float64
+// tempFile prefers the "junction" sensor, then "edge", then temp1.
+func (c card) tempFile() string {
+	file := filepath.Join(c.hwmon, "temp1_input")
 	labels, _ := filepath.Glob(filepath.Join(c.hwmon, "temp*_label"))
 	for _, l := range labels {
-		v := scaled(readNum(strings.TrimSuffix(l, "_label")+"_input"), 1e-3)
+		input := strings.TrimSuffix(l, "_label") + "_input"
 		switch strings.TrimSpace(readString(l)) {
 		case "junction":
-			return v
+			return input
 		case "edge":
-			edge = v
+			file = input
 		}
 	}
-	if edge != nil {
-		return edge
-	}
-	first = scaled(readNum(filepath.Join(c.hwmon, "temp1_input")), 1e-3)
-	return first
+	return file
 }
 
 // Sampler reads every card once a second and keeps the latest readings.
@@ -139,9 +158,10 @@ type Sampler struct {
 
 	mu     sync.Mutex
 	cards  []card
-	smi    string // NvidiaSMI found on this machine, or ""
+	nvidia *smiStream // nil without NVIDIA cards to read
 	latest []Reading
 	at     time.Time
+	closed bool
 }
 
 // NewSampler reads cards under root. Pass "" for /sys/class/drm.
@@ -163,9 +183,10 @@ func (s *Sampler) Sample() []Reading {
 			known[c.dev] = c.label
 		}
 		s.cards = find(s.root, known)
-		s.smi = ""
-		if s.NvidiaSMI != "" {
-			s.smi, _ = exec.LookPath(s.NvidiaSMI)
+		if s.nvidia == nil && s.NvidiaSMI != "" && !s.closed {
+			if smi, err := exec.LookPath(s.NvidiaSMI); err == nil {
+				s.nvidia = startSMI(smi, "--query-gpu="+nvidiaFields, "--format=csv,noheader,nounits", "--loop=1")
+			}
 		}
 		s.at = time.Now()
 	}
@@ -173,11 +194,23 @@ func (s *Sampler) Sample() []Reading {
 	for i, c := range s.cards {
 		out[i] = c.read()
 	}
-	if s.smi != "" {
-		out = append(out, readNvidia(s.smi)...)
+	if s.nvidia != nil {
+		out = append(out, s.nvidia.latest(time.Now())...)
 	}
 	s.latest = out
 	return out
+}
+
+// Close stops the nvidia-smi that Sample started. Later samples have no
+// NVIDIA cards.
+func (s *Sampler) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	if s.nvidia != nil {
+		s.nvidia.stop()
+		s.nvidia = nil
+	}
 }
 
 // Latest returns the readings from the last Sample.

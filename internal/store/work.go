@@ -81,6 +81,9 @@ func (s *Store) WorkRows(ctx context.Context) ([]WorkRow, error) {
 // GPUPower returns the dedicated GPUs' power between from and to, from the
 // finest tier that still covers from.
 func (s *Store) GPUPower(ctx context.Context, now, from, to time.Time) ([]Power, error) {
+	if err := s.FlushSamples(ctx); err != nil {
+		return nil, err
+	}
 	tier := tierFor(now, from)
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT ts, watts FROM samples WHERE tier = ? AND source = 'gpus' AND ts >= ? AND ts <= ? AND watts IS NOT NULL ORDER BY ts`,

@@ -16,7 +16,7 @@ func TestPerfRows(t *testing.T) {
 		{Device: "cpu:3", Metric: "cpu.util", T: []int64{10_000, 15_000}, V: []float64{20, 100}},
 		{Device: "system", Metric: "mem.used", T: []int64{10_200}, V: []float64{26e9}},
 		{Device: "system", Metric: "mem.total", T: []int64{10_200}, V: []float64{32e9}},
-		{Device: "system", Metric: "load.1", T: []int64{10_200}, V: []float64{12}},
+		{Device: "system", Metric: "load.1m", T: []int64{10_200}, V: []float64{12}},
 		{Device: "pci:0000:03:00.0", Metric: "gpu.fan", T: []int64{10_500}, V: []float64{44}},
 		{Device: "pci:0000:03:00.0", Metric: "gpu.mem.temp", T: []int64{10_500}, V: []float64{78}},
 		{Device: "pci:0000:7a:00.0", Metric: "gpu.fan", T: []int64{10_500}, V: []float64{30}},
@@ -35,11 +35,14 @@ func TestPerfRows(t *testing.T) {
 	for _, r := range rows[10] {
 		by[r.Source] = r
 	}
-	if len(by) != 4 {
+	if len(by) != 5 {
 		t.Errorf("sources at 10 s: %+v", by)
 	}
 	if r := by["core:3"]; r.Kind != "core" || *r.Busy != 20 {
 		t.Errorf("core %+v", r)
+	}
+	if r := by["cpu"]; r.Kind != "cpu" || *r.Load != 12 || r.Watts != nil {
+		t.Errorf("load average %+v", r)
 	}
 	if r := by["ram"]; r.Kind != "ram" || *r.MemUsed != 26e9 || *r.MemTotal != 32e9 || r.MemFree != nil {
 		t.Errorf("ram %+v", r)
@@ -75,5 +78,39 @@ func TestPerfKeepsOwnReadings(t *testing.T) {
 	pts, _, err := st.Series(ctx, at, at, at, 1)
 	if err != nil || len(pts) != 1 || *pts[0].Watts != 210 || pts[0].Fan == nil || *pts[0].Fan != 44 {
 		t.Fatalf("points %+v err %v", pts, err)
+	}
+}
+
+// Each poll asks for the last 30 s again. Only readings it hasn't seen are
+// stored, and the CPU's use is the average of the newest ones.
+func TestPerfStoresEachReadingOnce(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	p := &PerfPoller{Store: st, GPUs: func() []gpu.Reading { return nil }}
+	perf := llamaswap.Perf{Series: []llamaswap.PerfSeries{
+		{Device: "cpu:0", Metric: "cpu.util", T: []int64{10_000, 15_000}, V: []float64{20, 100}},
+		{Device: "cpu:1", Metric: "cpu.util", T: []int64{10_000, 15_000}, V: []float64{20, 50}},
+		{Device: "system", Metric: "load.1m", T: []int64{15_000}, V: []float64{7}},
+	}}
+	if left := newReadings(perf, map[string]int64{"cpu:0 cpu.util": 10_000, "cpu:1 cpu.util": 15_000}); len(left.Series) != 2 ||
+		len(left.Series[0].T) != 1 || left.Series[0].T[0] != 15_000 || left.Series[1].Metric != "load.1m" {
+		t.Errorf("new readings %+v", left.Series)
+	}
+	if _, err := p.store(ctx, perf); err != nil {
+		t.Fatal(err)
+	}
+	if left := newReadings(perf, p.seen); len(left.Series) != 0 {
+		t.Errorf("stored twice: %+v", left.Series)
+	}
+	use := p.Latest(time.Unix(20, 0))
+	if use.Busy == nil || *use.Busy != 75 || use.Load == nil || *use.Load != 7 {
+		t.Errorf("use %+v", use)
+	}
+	if use := p.Latest(time.Unix(200, 0)); use.Busy != nil {
+		t.Errorf("old readings still shown: %v", *use.Busy)
 	}
 }

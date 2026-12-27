@@ -28,8 +28,10 @@ const (
 )
 
 type Store struct {
-	db   *sql.DB
-	path string
+	db      *sql.DB
+	path    string
+	samples sampleQueue
+	cache   seriesCache
 }
 
 // migrations[i] moves the schema from version i to i+1.
@@ -178,6 +180,9 @@ var migrations = []string{
 	ALTER TABLE samples ADD COLUMN mem_total REAL;
 	ALTER TABLE samples ADD COLUMN swap_used REAL;
 	ALTER TABLE samples ADD COLUMN swap_total REAL;`,
+	// The CPU's clock speed and load average, on the "cpu" row.
+	`ALTER TABLE samples ADD COLUMN clock_mhz REAL;
+	ALTER TABLE samples ADD COLUMN load1 REAL;`,
 }
 
 func Open(path string) (*Store, error) {
@@ -196,7 +201,10 @@ func Open(path string) (*Store, error) {
 	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+// Close writes the queued samples and closes the database.
+func (s *Store) Close() error {
+	return errors.Join(s.FlushSamples(context.Background()), s.db.Close())
+}
 
 func (s *Store) migrate() error {
 	var v int

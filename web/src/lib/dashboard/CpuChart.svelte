@@ -4,13 +4,22 @@
   import { when } from '../format'
   import { cssColor } from '../theme.svelte'
   import { AXIS_W, base, C, line, xAxis, yAxis, type Window } from './charts'
-  import { align, filled, latest, type DashboardData, type Host } from './data'
+  import CpuReading from './CpuReading.svelte'
+  import { align, cpuSource, filled, hostsOf, latest, type DashboardData, type Field, type Host } from './data'
   import UChart from './UChart.svelte'
 
   // One server's CPU, from llama-swap's readings: the average and busiest
   // core as lines, and each core's use as a row of a heatmap under them.
-  // `show` picks the lines, the heatmap, or both.
-  let { data, host, named, show = 'both' }: { data: DashboardData; host: Host; named: boolean; show?: 'both' | 'heat' | 'lines' } = $props()
+  // `show` picks the lines, the heatmap, or both. `readings` lists the small
+  // charts shown beside them (or under the lines, in a narrow widget):
+  // temperature, clock, power and load average, where the server has them.
+  let {
+    data,
+    host,
+    named,
+    show = 'both',
+    readings = [],
+  }: { data: DashboardData; host: Host; named: boolean; show?: 'both' | 'heat' | 'lines'; readings?: string[] } = $props()
 
   const win: Window = { from: 0, to: 0 }
   $effect.pre(() => {
@@ -156,12 +165,42 @@
     const k = Math.floor(top / (u.bbox.height / devicePixelRatio / Math.max(cores.length, 1)))
     cursorCore = k >= 0 && k < cores.length ? k : null
   }
+  // The small charts. A reading with no values in the range is left out.
+  type Reading = { key: string; title: string; unit: string; field: Field; color: string; span: number; zero?: boolean; scale?: number; format: (v: number) => string; label?: (v: number) => string; tip?: string }
+  const READINGS: Reading[] = [
+    { key: 'temp', title: 'Temperature', unit: '°C', field: 'temp_c', color: C.temp, span: 20, format: (v) => `${Math.round(v)}` },
+    { key: 'clock', title: 'Clock', unit: 'GHz', field: 'clock_mhz', color: C.system, span: 1, scale: 1 / 1000, format: (v) => v.toFixed(2), label: (v) => v.toFixed(1), tip: 'Average of all cores' },
+    { key: 'power', title: 'Power', unit: 'W', field: 'watts', color: C.power, span: 20, zero: true, format: (v) => `${Math.round(v)}` },
+    { key: 'load', title: 'Load average', unit: '', field: 'load', color: C.vram, span: 4, zero: true, format: (v) => v.toFixed(1), label: (v) => `${v}` },
+  ]
+  const shownReadings = $derived(
+    READINGS.filter((r) => readings.includes(r.key))
+      .map((r) => {
+        const raw = a.values(cpuSource(data, host), r.field)
+        return { ...r, values: filled(a.xs, r.scale ? raw.map((v) => (v == null ? null : v * r.scale!)) : raw, data.bucket_s) }
+      })
+      .filter((r) => r.values.some((v) => v != null)),
+  )
+  // Beside the other charts when there is room for both, two to a column.
+  // Every server's take the same width, so the charts beside them line up.
+  let width = $state(0)
+  const beside = $derived(width >= 760)
+  const most = $derived(
+    Math.max(...hostsOf(data).map((h) => READINGS.filter((r) => readings.includes(r.key) && a.values(cpuSource(data, h), r.field).some((v) => v != null)).length)),
+  )
+  const columns = $derived(beside ? Math.ceil(most / 2) : shownReadings.length)
+  const besideWidth = $derived(beside && shownReadings.length ? columns * 210 : 0)
+  function onReading(idx: number | null) {
+    cursorIdx = idx
+    cursorCore = null
+  }
+
   const pctOf = (v: number | null | undefined) => (v == null ? '–' : `${Math.round(v)}%`)
   const now = $derived({ avg: latest(avg), busiest: latest(busiest) })
 </script>
 
-<div class="flex h-full min-h-0 flex-col">
-  <div class="flex h-4 flex-none items-center gap-3 truncate text-[11px] text-muted">
+<div class="flex h-full min-h-0 flex-col" bind:clientWidth={width}>
+  <div class="flex h-4 flex-none items-center gap-3 truncate text-[11px] text-muted" style="margin-right:{besideWidth ? besideWidth + 12 : 0}px">
     {#if named}<span class="font-semibold text-text">{host.name}</span>{/if}
     {#if cursorIdx != null && a.xs[cursorIdx] != null}
       <span class="num text-text">{when(a.xs[cursorIdx] * 1000)}</span>
@@ -179,14 +218,50 @@
       <span class="flex items-center gap-1"><span class="inline-block h-[2px] w-3" style="background:{C.util}"></span>busiest core</span>
     {/if}
   </div>
-  {#if !cores.length}
+  {#if !cores.length && !shownReadings.length}
     <div class="flex flex-1 items-center justify-center text-center text-muted">{host.problem || 'No CPU readings from llama-swap in this range.'}</div>
   {:else}
-    {#if show !== 'heat'}
-      <div class={show === 'lines' ? 'min-h-0 flex-1' : 'h-[46px] flex-none'}><UChart options={lineOpts} data={lineData} onCursor={onLines} /></div>
-    {/if}
-    {#if show !== 'lines'}
-      <div class="min-h-[40px] flex-1"><UChart options={heatOpts} data={heatData} onCursor={onHeat} zoomY={false} /></div>
-    {/if}
+    <div class="flex min-h-0 flex-1 {beside ? 'gap-3' : 'flex-col'}">
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        {#if !cores.length}
+          <div class="flex flex-1 items-center justify-center text-center text-muted">{host.problem || 'No CPU usage from llama-swap in this range.'}</div>
+        {:else}
+          {#if show !== 'heat'}
+            <div class={show === 'lines' ? 'min-h-0 flex-1' : 'h-[46px] flex-none'}><UChart options={lineOpts} data={lineData} onCursor={onLines} /></div>
+          {/if}
+          {#if show !== 'lines'}
+            <div class="min-h-[40px] flex-1"><UChart options={heatOpts} data={heatData} onCursor={onHeat} zoomY={false} /></div>
+          {/if}
+        {/if}
+      </div>
+      {#if shownReadings.length}
+        <div
+          class="grid flex-none gap-x-3 gap-y-1 {beside ? 'auto-rows-fr' : 'h-[62px]'}"
+          style="grid-template-columns: repeat({columns}, minmax(0, 1fr)); {beside ? `width: ${besideWidth}px` : ''}"
+        >
+          {#each shownReadings as r (r.key)}
+            {@const v = cursorIdx != null && a.xs[cursorIdx] != null ? r.values[cursorIdx] : r.values[r.values.length - 1]}
+            <CpuReading
+              title={r.title}
+              tip={r.key === 'load' && cores.length
+                ? `Programs running or waiting to run, averaged over one minute. Above ${cores.length}, some are waiting for a core.`
+                : r.tip}
+              value={v == null ? '–' : r.format(v)}
+              unit={r.unit}
+              warn={r.key === 'temp' && v != null && v >= 90}
+              color={r.color}
+              xs={a.xs}
+              values={r.values}
+              {win}
+              {sync}
+              span={r.span}
+              zero={r.zero}
+              label={r.label ?? r.format}
+              onCursor={onReading}
+            />
+          {/each}
+        </div>
+      {/if}
+    </div>
   {/if}
 </div>

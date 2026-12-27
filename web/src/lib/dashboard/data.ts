@@ -11,9 +11,10 @@ export const RANGES: Range[] = ['15m', '1h', '6h', '24h', '7d', '30d', 'all']
 /**
  * One source's readings for one bucket. A field the source didn't report is
  * left out. "core:<n>" (one CPU core's busy %) and "ram" (RAM and swap) come
- * from llama-swap's performance monitor, and so do a GPU's fan and mem_temp_c.
- * llama-swap reads every few seconds, so those fill only some buckets: see
- * `filled`.
+ * from llama-swap's performance monitor, and so do a GPU's fan and mem_temp_c,
+ * and the "cpu" row's load. llama-swap reads every few seconds, and notus-swap
+ * reads the CPU's temperature and clock as rarely, so those fill only some
+ * buckets: see `filled`.
  */
 export interface Point {
   t: number // unix seconds
@@ -31,6 +32,8 @@ export interface Point {
   mem_total?: number | null
   swap_used?: number | null
   swap_total?: number | null
+  clock_mhz?: number | null // average over the CPU's cores
+  load?: number | null // 1-minute load average
 }
 
 /** A field of Point that holds a reading. */
@@ -84,6 +87,9 @@ export interface Host {
 
 /** The servers in the data, for widgets that show one block per server. Without other servers, one with no name. */
 export const hostsOf = (d: DashboardData): Host[] => d.hosts ?? [{ prefix: '', name: '', problem: d.perf_problem }]
+
+/** The source of one server's own CPU row. With other servers, "cpu" is all of them added up. */
+export const cpuSource = (d: DashboardData, host: Host) => (d.hosts ? `${host.prefix}cpu:own` : 'cpu')
 
 /**
  * The data with each request's model given by its ID, so a request sent to
@@ -198,6 +204,7 @@ export interface PeerData {
  * card's source gets its server's ID, and its name gets its server's name.
  * The totals (all GPUs, CPU, system) and the energy are added up, bucket by
  * bucket: every server was asked for the same span, so the buckets match.
+ * Each server's own CPU row is kept too (cpuSource), for the CPU widget.
  */
 export function mergeDashboards(home: DashboardData, homeName: string, others: PeerData[]): DashboardData {
   if (!others.length) return home
@@ -217,8 +224,14 @@ export function mergeDashboards(home: DashboardData, homeName: string, others: P
     s.temp_c = most(s.temp_c ?? null, p.temp_c ?? null)
     s.busy = most(s.busy ?? null, p.busy ?? null)
   }
-  home.series.forEach(add)
-  for (const o of others) for (const p of o.data.series) add(totals.has(p.kind) ? p : { ...p, source: `${o.server}/${p.source}` })
+  const addAll = (points: Point[], prefix: string) => {
+    for (const p of points) {
+      add(totals.has(p.kind) ? p : { ...p, source: prefix + p.source })
+      if (p.kind === 'cpu') series.push({ ...p, source: `${prefix}cpu:own` })
+    }
+  }
+  addAll(home.series, '')
+  for (const o of others) addAll(o.data.series, `${o.server}/`)
   series.push(...summed.values())
 
   const energy = { ...home.energy }

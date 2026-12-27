@@ -14,6 +14,7 @@
   import { api } from '../lib/serverPath'
   import { modelView, peerStatus, reachable, serverName, servers, type ModelView } from '../lib/servers.svelte'
   import { status, type RunningModel } from '../lib/status.svelte'
+  import { pollVisible } from '../lib/poll'
 
   // Every model in llama-swap's config, with its state, notus-swap's numbers
   // for it, and a second line under each with load, unload and restart and a
@@ -74,8 +75,7 @@
   }
   onMount(() => {
     status.start()
-    const t = setInterval(loadStats, 15_000)
-    return () => clearInterval(t)
+    return pollVisible(loadStats, 15_000)
   })
   // Load at once, and again when a server joins or leaves.
   $effect(() => {

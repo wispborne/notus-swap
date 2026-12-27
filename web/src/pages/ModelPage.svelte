@@ -19,6 +19,7 @@
   import ServerMark from '../lib/ServerMark.svelte'
   import { modelView, peerStatus, serverName, servers, serverTone } from '../lib/servers.svelte'
   import { status } from '../lib/status.svelte'
+  import { pollVisible } from '../lib/poll'
 
   // One model's own page, at /notus/models/<id>: the Models page's detail at
   // full width, with its history over a range of time. server is the one
@@ -59,9 +60,7 @@
   }
   onMount(() => {
     status.start()
-    loadStats()
-    const t = setInterval(loadStats, 30_000)
-    return () => clearInterval(t)
+    return pollVisible(loadStats, 30_000)
   })
 
   // One time range for every chart on the page, saved per browser.
@@ -102,9 +101,7 @@
   }
   $effect(() => {
     void range, model
-    loadHistory()
-    const t = setInterval(loadHistory, 60_000)
-    return () => clearInterval(t)
+    return pollVisible(loadHistory, 60_000)
   })
   const entries = $derived(hist?.requests ?? [])
   const span = $derived.by(() => {

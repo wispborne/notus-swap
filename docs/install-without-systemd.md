@@ -15,7 +15,9 @@ The main [install guide](install.md) is for Linux with systemd. On Windows and m
 | --- | --- | --- | --- |
 | NVIDIA GPUs (through `nvidia-smi`) | yes | yes | no |
 | AMD GPUs | yes | no | no |
-| CPU power and the system power estimate | yes | no | no |
+| CPU power and the system power estimate | yes | Windows 11, on most CPUs | no |
+| CPU clock speed | yes | yes | no |
+| CPU temperature | yes | no | no |
 | RAM | yes | yes | no |
 
 Requests, speeds, the config editor and updates work on all three. Energy per request needs a GPU power reading.

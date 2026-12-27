@@ -2,6 +2,7 @@
   import { bytes, fixed, lastUsed, pct, shortTokens } from '../format'
   import InfoTip from '../InfoTip.svelte'
   import { api } from '../serverPath'
+  import { pollVisible } from '../poll'
 
   // A Strata model's prompt cache now: each slot, the conversations kept in
   // RAM, and how much of the prompts was reused. Read every 5 s, only while
@@ -66,11 +67,10 @@
             if (!stop) error = String(e)
           },
         )
-    read()
-    const timer = setInterval(read, 5000)
+    const stopPolling = pollVisible(read, 5000)
     return () => {
       stop = true
-      clearInterval(timer)
+      stopPolling()
     }
   })
 

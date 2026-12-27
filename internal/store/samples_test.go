@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"math"
+	"math/rand/v2"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -109,5 +112,154 @@ func TestModelEventsAndSettings(t *testing.T) {
 	st.SetSetting(ctx, "x", "2")
 	if v, _ := st.Setting(ctx, "x"); v != "2" {
 		t.Errorf("setting %q", v)
+	}
+}
+
+// Queued samples are written in batches, and RollupNew covers every minute
+// and hour they fall in, also when they arrive late.
+func TestQueueAndRollupNew(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func(tier int) (n int) {
+		st.db.QueryRow(`SELECT COUNT(*) FROM samples WHERE tier = ?`, tier).Scan(&n)
+		return n
+	}
+	minuteAvg := func(at time.Time) (v float64) {
+		st.db.QueryRow(`SELECT watts FROM samples WHERE tier = 60 AND source = 'cpu' AND ts = ?`, at.Unix()).Scan(&v)
+		return v
+	}
+	put := func(at time.Time, w float64) {
+		if err := st.QueueSamples(ctx, at, []Sample{{Source: "cpu", Kind: "cpu", Watts: f(w)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rollup := func(now time.Time) {
+		if err := st.RollupNew(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hour := time.Unix(1_800_000_000/3600*3600, 0)
+	first := hour.Add(58 * time.Minute)
+	if err := st.RollupMissed(ctx, first); err != nil { // as at startup
+		t.Fatal(err)
+	}
+	put(first, 100)
+	put(first.Add(time.Second), 200)
+	if n := count(TierSecond); n != 0 {
+		t.Errorf("%d rows written before the queue was due", n)
+	}
+	// Reading writes the queue first.
+	if wh, err := st.EnergyWh(ctx, first.Add(time.Minute), first, first.Add(time.Minute), "cpu"); err != nil || wh == nil || *wh < 0.083 || *wh > 0.084 {
+		t.Errorf("energy %v err %v", wh, err)
+	}
+	rollup(first.Add(70 * time.Second))
+	if v := minuteAvg(first); v != 150 {
+		t.Errorf("first minute %v", v)
+	}
+	// The unfinished minute is rolled up once it ends, with nothing new since.
+	put(first.Add(65*time.Second), 40)
+	rollup(first.Add(80 * time.Second))
+	rollup(first.Add(130 * time.Second)) // past the hour
+	if v := minuteAvg(first.Add(time.Minute)); v != 40 {
+		t.Errorf("second minute %v", v)
+	}
+	if n := count(TierHour); n != 1 {
+		t.Errorf("%d hour rows", n)
+	}
+	// A late reading changes the minute it belongs to.
+	put(first.Add(2*time.Second), 600)
+	rollup(first.Add(190 * time.Second))
+	if v := minuteAvg(first); v != 300 {
+		t.Errorf("first minute after a late reading %v", v)
+	}
+	// Closing writes what is queued, and the next start rolls it up.
+	put(first.Add(185*time.Second), 70)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.RollupMissed(ctx, first.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if v := minuteAvg(first.Add(3 * time.Minute)); v != 70 {
+		t.Errorf("minute from the last run %v", v)
+	}
+}
+
+// A series read again must equal one read afresh, whatever was written in
+// between: new seconds, late readings and rollups.
+func TestSeriesCacheMatchesDatabase(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	rng := rand.New(rand.NewPCG(1, 2))
+	start := time.Unix(1_800_000_000/86400*86400+3, 0)
+	put := func(at time.Time) {
+		for _, src := range []string{"cpu", "gpus", "core:0"} {
+			if rng.IntN(3) > 0 {
+				if err := st.QueueSamples(ctx, at, []Sample{{Source: src, Kind: "cpu", Watts: f(float64(rng.IntN(100))), Load: f(1)}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	for i := range 600 {
+		put(start.Add(time.Duration(i) * time.Second))
+	}
+	now := start.Add(600 * time.Second)
+	for step := range 120 {
+		for range rng.IntN(8) {
+			put(now)
+			now = now.Add(time.Second)
+		}
+		if step%7 == 0 {
+			put(now.Add(-time.Duration(rng.IntN(300)) * time.Second))
+		}
+		if step%11 == 0 {
+			if err := st.RollupNew(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Minute rows are used for a range that began over a day ago.
+		asked := now
+		if step%3 == 0 {
+			asked = now.Add(30 * time.Hour)
+		}
+		from, to := now.Add(-time.Duration(200+rng.IntN(3))*time.Second), now
+		if step%5 == 0 {
+			to = now.Add(-time.Duration(rng.IntN(150)) * time.Second)
+		}
+		got, bucket, err := st.Series(ctx, asked, from, to, 6)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := st.readSeries(ctx, int64(tierFor(asked, from)), bucket, from.Unix()/bucket*bucket, to.Unix())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.EqualFunc(got, want, func(a, b Point) bool {
+			return a.T == b.T && a.Source == b.Source && *a.Watts == *b.Watts && *a.Load == *b.Load
+		}) {
+			t.Fatalf("step %d: %d cached points differ from the database's %d", step, len(got), len(want))
+		}
+		wh, err := st.EnergyWh(ctx, now, start, now, "gpus")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var direct float64
+		st.db.QueryRow(`SELECT SUM(watts) / 3600 FROM samples WHERE tier = 1 AND source = 'gpus' AND ts >= ? AND ts < ?`, start.Unix(), now.Unix()).Scan(&direct)
+		if math.Abs(*wh-direct) > 1e-9 {
+			t.Fatalf("step %d: energy %v, the database says %v", step, *wh, direct)
+		}
 	}
 }

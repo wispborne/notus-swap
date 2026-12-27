@@ -1,4 +1,5 @@
 import { appTitle } from './appTitle.svelte'
+import { pollVisible } from './poll'
 import { privacy } from './privacy.svelte'
 import { setModelColors, setModelMarks, type Mark } from './modelColors.svelte'
 import { setModelAliases } from './modelIds.svelte'
@@ -39,7 +40,14 @@ export interface Status {
   in_flight: number
   cpu_watts: number | null
   cpu_problem?: string
-  cpu_source?: 'rapl' | 'ppt'
+  cpu_source?: 'rapl' | 'energy_meter' | 'ppt'
+  /** Percent, the average of every core. Null without llama-swap's readings. */
+  cpu_busy?: number | null
+  /** 1-minute load average. Null on Windows. */
+  cpu_load?: number | null
+  /** Null when the system doesn't report it, as on Windows. */
+  cpu_temp_c?: number | null
+  cpu_clock_mhz?: number | null
   system_watts: number | null
   system_base_watts: number
   psu_efficiency: number
@@ -68,10 +76,11 @@ class StatusPoller {
   current = $state<Status | null>(null)
   /** False when notus-swap itself did not answer the last poll. */
   reachable = $state(true)
-  private timer?: ReturnType<typeof setInterval>
+  private started = false
 
   start() {
-    if (this.timer) return
+    if (this.started) return
+    this.started = true
     // A server that has gone quiet doesn't refuse the call, so without this
     // a new poll would start every 2 s while the others still wait.
     let waiting = false
@@ -96,8 +105,7 @@ class StatusPoller {
         waiting = false
       }
     }
-    poll()
-    this.timer = setInterval(poll, 2000)
+    pollVisible(poll, 2000)
   }
 }
 

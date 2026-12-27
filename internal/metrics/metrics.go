@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wispborne/notus-swap/internal/cpustat"
 	"github.com/wispborne/notus-swap/internal/gpu"
 	"github.com/wispborne/notus-swap/internal/llamaswap"
 	"github.com/wispborne/notus-swap/internal/memory"
@@ -24,9 +25,14 @@ type Snapshot struct {
 	GPUWatts *float64 // dedicated cards added up
 	CPUWatts *float64
 	// CPUSource says where CPUWatts came from: "rapl" (the CPU's energy
-	// counter) or "ppt" (the built-in graphics' socket power sensor).
+	// counter), "energy_meter" (Windows' name for the same counter) or "ppt"
+	// (the built-in graphics' socket power sensor).
 	CPUSource  string
 	CPUProblem string
+	// CPUTempC and CPUClockMHz are read every cpuEvery. Nil when the system
+	// doesn't report them.
+	CPUTempC    *float64
+	CPUClockMHz *float64
 	// SystemWatts estimates the whole machine at the wall:
 	// (GPUWatts + CPUWatts + BaseWatts) / PSUEfficiency. Built-in graphics
 	// are inside the CPU socket reading already. Nil without a CPU reading.
@@ -46,6 +52,9 @@ type Recorder struct {
 	Store *store.Store
 	GPUs  *gpu.Sampler
 	CPU   *rapl.Meter
+	// CPUStat reads the CPU's temperature and clock, and its power on
+	// Windows. Nil reads none of them.
+	CPUStat *cpustat.Meter
 	// InFlight lists the requests in flight, for splitting energy between them.
 	InFlight    func() []store.Work
 	Log         *slog.Logger
@@ -62,9 +71,20 @@ type Recorder struct {
 	// they ended was still in flight.
 	pending  []store.Work
 	starting map[string]time.Time
+
+	cpu   cpustat.Reading // the last CPUStat reading; only Sample uses it
+	cpuAt time.Time
 }
 
 const ringLen = 3600
+
+// cpuEvery is how often the CPU's temperature and clock are read. On Linux
+// that opens a file per core.
+const cpuEvery = 5 * time.Second
+
+// tickSlack allows for ticks that arrive a little early, so that a reading due
+// every 5 s isn't taken every 6.
+const tickSlack = 100 * time.Millisecond
 
 const procMeminfo = "/proc/meminfo"
 
@@ -77,9 +97,10 @@ func (r *Recorder) InspectMemory() memory.Inspection {
 }
 
 // Run samples every second and rolls stored samples up every minute, until
-// ctx ends.
+// ctx ends. It must cost next to nothing, because the models need the CPU:
+// see "What sampling costs" in CLAUDE.md before adding work here.
 func (r *Recorder) Run(ctx context.Context) {
-	if err := r.Store.Rollup(ctx, time.Now(), 30*24*time.Hour); err != nil {
+	if err := r.Store.RollupMissed(ctx, time.Now()); err != nil {
 		r.Log.Error("rolling up samples", "err", err)
 	}
 	tick := time.NewTicker(time.Second)
@@ -93,7 +114,7 @@ func (r *Recorder) Run(ctx context.Context) {
 			r.Sample(ctx, now)
 			if now.Sub(lastRollup) >= time.Minute {
 				lastRollup = now
-				if err := r.Store.Rollup(ctx, now, 3*time.Hour); err != nil && ctx.Err() == nil {
+				if err := r.Store.RollupNew(ctx, now); err != nil && ctx.Err() == nil {
 					r.Log.Error("rolling up samples", "err", err)
 				}
 			}
@@ -115,6 +136,14 @@ func (r *Recorder) Sample(ctx context.Context, now time.Time) Snapshot {
 		if s.CPUWatts != nil {
 			s.CPUSource = "rapl"
 		}
+	}
+	cpuRead := r.CPUStat != nil && now.Sub(r.cpuAt) >= cpuEvery-tickSlack
+	if cpuRead {
+		r.cpu, r.cpuAt = r.CPUStat.Read(), now
+	}
+	s.CPUTempC, s.CPUClockMHz = r.cpu.TempC, r.cpu.ClockMHz
+	if s.CPUWatts == nil && r.cpu.Watts != nil {
+		s.CPUWatts, s.CPUSource, s.CPUProblem = r.cpu.Watts, "energy_meter", ""
 	}
 	// Without RAPL, AMD built-in graphics' PPT sensor gives the same thing:
 	// the whole CPU socket's power.
@@ -149,14 +178,18 @@ func (r *Recorder) Sample(ctx context.Context, now time.Time) Snapshot {
 	if s.GPUWatts != nil {
 		rows = append(rows, store.Sample{Source: "gpus", Kind: "gpus", Watts: s.GPUWatts})
 	}
-	if s.CPUWatts != nil {
-		rows = append(rows, store.Sample{Source: "cpu", Kind: "cpu", Watts: s.CPUWatts})
+	cpu := store.Sample{Source: "cpu", Kind: "cpu", Watts: s.CPUWatts}
+	if cpuRead {
+		cpu.TempC, cpu.ClockMHz = r.cpu.TempC, r.cpu.ClockMHz
+	}
+	if cpu.Watts != nil || cpu.TempC != nil || cpu.ClockMHz != nil {
+		rows = append(rows, cpu)
 	}
 	if s.SystemWatts != nil {
 		rows = append(rows, store.Sample{Source: "system", Kind: "system", Watts: s.SystemWatts})
 	}
 	if len(rows) > 0 {
-		if err := r.Store.InsertSamples(ctx, now, rows); err != nil && ctx.Err() == nil {
+		if err := r.Store.QueueSamples(ctx, now, rows); err != nil && ctx.Err() == nil {
 			r.Log.Error("storing samples", "err", err)
 		}
 	}

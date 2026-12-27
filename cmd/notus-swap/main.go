@@ -26,6 +26,7 @@ import (
 	"github.com/wispborne/notus-swap/internal/autostart"
 	"github.com/wispborne/notus-swap/internal/awake"
 	"github.com/wispborne/notus-swap/internal/capture"
+	"github.com/wispborne/notus-swap/internal/cpustat"
 	"github.com/wispborne/notus-swap/internal/gpu"
 	"github.com/wispborne/notus-swap/internal/idlewait"
 	"github.com/wispborne/notus-swap/internal/llamaconfig"
@@ -262,8 +263,9 @@ func run(log *slog.Logger, logs *logbuf.Buffer, listen, upstream, dbPath string,
 	hub := capture.NewHub()
 	gpus := gpu.NewSampler(sn.drmRoot)
 	gpus.NvidiaSMI = sn.nvidiaSMI
+	defer gpus.Close()
 	rec := &metrics.Recorder{
-		Store: st, GPUs: gpus, CPU: rapl.NewMeter(sn.powercapRoot),
+		Store: st, GPUs: gpus, CPU: rapl.NewMeter(sn.powercapRoot), CPUStat: cpustat.NewMeter(),
 		InFlight: hub.Works, Log: log, BaseWatts: sn.baseWatts, PSUEff: sn.psuEff,
 	}
 	go rec.Run(ctx)

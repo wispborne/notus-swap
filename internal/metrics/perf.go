@@ -16,8 +16,8 @@ import (
 )
 
 // PerfPoller copies llama-swap's own performance readings into the samples
-// table: each CPU core's use, RAM and swap, and each GPU's fan speed and VRAM
-// temperature. llama-swap keeps only an hour of them, in memory, so they are
+// table: each CPU core's use, the load average, RAM and swap, and each GPU's
+// fan speed and VRAM temperature. llama-swap keeps only an hour of them, in memory, so they are
 // stored here for the Dashboard's longer ranges.
 //
 // llama-swap reads every 5 s or more, so these fill only some 1-second rows.
@@ -33,6 +33,29 @@ type PerfPoller struct {
 
 	mu      sync.Mutex
 	problem string
+	latest  CPUUse
+
+	// seen is each series' newest stored reading, in unix ms, so that asking
+	// for the same readings twice doesn't store them twice. Only Run uses it.
+	seen map[string]int64
+}
+
+// CPUUse is the CPU's newest readings from llama-swap.
+type CPUUse struct {
+	Busy *float64 // percent, the average of every core
+	Load *float64 // 1-minute load average; nil on Windows
+	At   time.Time
+}
+
+// Latest is the newest CPU readings, or none when llama-swap stopped sending
+// them.
+func (p *PerfPoller) Latest(now time.Time) CPUUse {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if now.Sub(p.latest.At) > perfIdle {
+		return CPUUse{}
+	}
+	return p.latest
 }
 
 const (
@@ -42,7 +65,7 @@ const (
 	perfIdle = time.Minute
 	// perfOverlap asks again for a little before the newest reading seen.
 	// Readings from a slower monitor can arrive after newer ones from a
-	// faster one. Storing a reading twice changes nothing.
+	// faster one. Readings stored before are skipped (PerfPoller.seen).
 	perfOverlap = 30 * time.Second
 )
 
@@ -111,13 +134,67 @@ func (p *PerfPoller) Run(ctx context.Context) {
 // store writes the readings as samples, one call per second that has any,
 // and returns the time of the newest reading.
 func (p *PerfPoller) store(ctx context.Context, perf llamaswap.Perf) (time.Time, error) {
-	rows, newest := perfRows(perf, gpuSources(p.GPUs()))
+	if p.seen == nil {
+		p.seen = map[string]int64{}
+	}
+	rows, newest := perfRows(newReadings(perf, p.seen), gpuSources(p.GPUs()))
 	for _, ts := range slices.Sorted(maps.Keys(rows)) {
-		if err := p.Store.InsertSamples(ctx, time.Unix(ts, 0), rows[ts]); err != nil {
+		at := time.Unix(ts, 0)
+		if use, ok := cpuUse(rows[ts], at); ok {
+			p.mu.Lock()
+			if !at.Before(p.latest.At) {
+				p.latest = use
+			}
+			p.mu.Unlock()
+		}
+		if err := p.Store.QueueSamples(ctx, at, rows[ts]); err != nil {
 			return time.Time{}, err
 		}
 	}
 	return newest, nil
+}
+
+// newReadings leaves out readings no newer than the last one seen of their
+// series, and remembers the newest.
+func newReadings(perf llamaswap.Perf, seen map[string]int64) llamaswap.Perf {
+	out := perf
+	out.Series = nil
+	for _, s := range perf.Series {
+		n := min(len(s.T), len(s.V))
+		key := s.Device + " " + s.Metric
+		from := 0
+		for from < n && s.T[from] <= seen[key] {
+			from++
+		}
+		if from == n {
+			continue
+		}
+		s.T, s.V = s.T[from:n], s.V[from:n]
+		seen[key] = s.T[len(s.T)-1]
+		out.Series = append(out.Series, s)
+	}
+	return out
+}
+
+// cpuUse reads one second's CPU use and load average out of its rows.
+func cpuUse(rows []store.Sample, at time.Time) (CPUUse, bool) {
+	use := CPUUse{At: at}
+	var sum float64
+	n := 0
+	for _, r := range rows {
+		if r.Kind == "core" && r.Busy != nil {
+			sum += *r.Busy
+			n++
+		}
+		if r.Load != nil {
+			use.Load = r.Load
+		}
+	}
+	if n == 0 {
+		return use, false
+	}
+	use.Busy = new(sum / float64(n))
+	return use, true
 }
 
 // gpuSources maps each GPU's PCI address to its source, such as
@@ -155,6 +232,9 @@ func perfRows(perf llamaswap.Perf, gpus map[string]string) (map[int64][]store.Sa
 		case strings.HasPrefix(s.Device, "cpu:") && s.Metric == "cpu.util":
 			source, kind = "core:"+strings.TrimPrefix(s.Device, "cpu:"), "core"
 			field = func(r *store.Sample) **float64 { return &r.Busy }
+		case s.Device == "system" && s.Metric == "load.1m":
+			source, kind = "cpu", "cpu"
+			field = func(r *store.Sample) **float64 { return &r.Load }
 		case s.Device == "system":
 			source, kind = "ram", "ram"
 			switch s.Metric {

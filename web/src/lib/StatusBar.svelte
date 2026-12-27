@@ -118,7 +118,9 @@
       'The "everything else" part is a guess, so this can be off by 20-40 W.',
       s.cpu_source === 'ppt'
         ? "The CPU socket figure comes from the built-in graphics' PPT sensor, which covers the whole CPU."
-        : "The CPU socket figure comes from the CPU's own energy counter (RAPL).",
+        : s.cpu_source === 'energy_meter'
+          ? "The CPU socket figure comes from the CPU's own energy counter, as Windows reports it."
+          : "The CPU socket figure comes from the CPU's own energy counter (RAPL).",
     ].join('\n')
   }
 

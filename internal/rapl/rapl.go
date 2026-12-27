@@ -58,8 +58,10 @@ func NewMeter(root string) *Meter {
 	}
 	switch {
 	case len(m.zones) > 0:
+	case runtime.GOOS == "windows": // cpustat reads it there, when Windows has it
+		m.problem = "this Windows version or CPU doesn't report it"
 	case runtime.GOOS != "linux":
-		m.problem = "CPU power is only read on Linux"
+		m.problem = "it is only read on Linux and Windows"
 	default:
 		m.problem = "no RAPL package zone found under " + root
 	}

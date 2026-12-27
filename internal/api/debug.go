@@ -192,6 +192,9 @@ func (a *API) debugSensors(w http.ResponseWriter, r *http.Request) {
 	if a.Metrics.CPU != nil {
 		out["cpu"] = a.Metrics.CPU.Inspect()
 	}
+	if a.Metrics.CPUStat != nil {
+		out["cpu_stat"] = a.Metrics.CPUStat.Inspect()
+	}
 	// What the status bar shows, worked out from the last second's readings.
 	l := a.Metrics.Latest()
 	out["latest"] = map[string]any{

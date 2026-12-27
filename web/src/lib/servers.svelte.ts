@@ -144,6 +144,7 @@ export function stateWords(s: Server) {
 }
 
 import { api } from './serverPath'
+import { pollVisible } from './poll'
 export { api }
 
 /**
@@ -172,7 +173,7 @@ export function showServer(id: string) {
  */
 export class RemoteStatus {
   current = $state<Status | null>(null)
-  private timer?: ReturnType<typeof setInterval>
+  private stopPolling?: () => void
 
   constructor(private server: string) {}
 
@@ -184,8 +185,7 @@ export class RemoteStatus {
       waiting = true
       this.refresh().finally(() => (waiting = false))
     }
-    poll()
-    this.timer = setInterval(poll, 2000)
+    this.stopPolling = pollVisible(poll, 2000)
   }
 
   /** Reads the status now, such as after a change saved on the server. */
@@ -203,7 +203,7 @@ export class RemoteStatus {
   }
 
   stop() {
-    clearInterval(this.timer)
+    this.stopPolling?.()
   }
 
   private hidden = $derived(new Set(this.current?.privacy.hidden_models ?? []))

@@ -1,27 +1,115 @@
 package gpu
 
 import (
+	"bufio"
+	"cmp"
 	"context"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // nvidiaFields are the fields asked of nvidia-smi, in this order.
 const nvidiaFields = "index,pci.bus_id,name,power.draw,power.limit,temperature.gpu,memory.used,memory.total,utilization.gpu"
 
-// readNvidia reads every NVIDIA card through nvidia-smi, which works the same
-// on Linux and Windows. One call takes about 50 ms.
-func readNvidia(smi string) []Reading {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, smi, "--query-gpu="+nvidiaFields, "--format=csv,noheader,nounits").Output()
-	if err != nil {
-		return nil
-	}
-	return parseNvidia(string(out))
+const (
+	// smiStale is how old a card's reading may be. After this long without
+	// one, the card is gone or nvidia-smi is stuck.
+	smiStale = 5 * time.Second
+	// smiRetry is how long to wait before starting nvidia-smi again after it
+	// ends, such as during a driver update. It doubles up to smiRetryMax
+	// while nvidia-smi keeps ending without printing anything.
+	smiRetry    = 5 * time.Second
+	smiRetryMax = time.Minute
+)
+
+// smiStream reads the NVIDIA cards from one nvidia-smi that keeps running and
+// prints a line per card every second. Starting nvidia-smi for each reading
+// instead took about 45 ms of CPU time a second. This takes under 2 ms.
+type smiStream struct {
+	cancel context.CancelFunc
+
+	mu    sync.Mutex
+	cards map[string]smiReading // by card, such as "nvidia0"
 }
+
+type smiReading struct {
+	Reading
+	at time.Time
+}
+
+// startSMI starts the program and keeps it running until stop.
+func startSMI(program string, args ...string) *smiStream {
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &smiStream{cancel: cancel, cards: map[string]smiReading{}}
+	go func() {
+		wait := smiRetry
+		for {
+			if s.run(ctx, program, args) {
+				wait = smiRetry
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			wait = min(wait*2, smiRetryMax)
+		}
+	}()
+	return s
+}
+
+// run reads one nvidia-smi until it ends or gets stuck. It reports whether
+// any card was read.
+func (s *smiStream) run(ctx context.Context, program string, args []string) (read bool) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, args...)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return false
+	}
+	if err := cmd.Start(); err != nil {
+		return false
+	}
+	defer cmd.Wait()
+	endWithUs(cmd.Process)
+	// A stuck nvidia-smi is ended, which ends the loop below.
+	stuck := time.AfterFunc(2*smiStale, cancel)
+	defer stuck.Stop()
+	for lines := bufio.NewScanner(out); lines.Scan(); {
+		now := time.Now()
+		for _, r := range parseNvidia(lines.Text()) {
+			stuck.Reset(2 * smiStale)
+			s.mu.Lock()
+			s.cards[r.Card], read = smiReading{r, now}, true
+			s.mu.Unlock()
+		}
+	}
+	cancel()
+	return read
+}
+
+// latest lists each card's newest reading, in nvidia-smi's order.
+func (s *smiStream) latest(now time.Time) []Reading {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Reading
+	for _, r := range s.cards {
+		if now.Sub(r.at) <= smiStale {
+			out = append(out, r.Reading)
+		}
+	}
+	slices.SortFunc(out, func(a, b Reading) int {
+		return cmp.Or(cmp.Compare(len(a.Card), len(b.Card)), cmp.Compare(a.Card, b.Card))
+	})
+	return out
+}
+
+func (s *smiStream) stop() { s.cancel() }
 
 // parseNvidia reads nvidia-smi's CSV: one line per card, in the order of
 // nvidiaFields. Memory is in MiB. A field the card doesn't report reads

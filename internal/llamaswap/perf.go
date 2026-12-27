@@ -33,7 +33,7 @@ type PerfDevice struct {
 // PerfSeries is one metric of one device. T is unix ms, and V the value at
 // that time. Metric names include "cpu.util" (percent), "mem.used",
 // "mem.free", "mem.total", "swap.used", "swap.total" (bytes), "gpu.fan"
-// (percent) and "gpu.mem.temp" (°C).
+// (percent), "gpu.mem.temp" (°C) and, except on Windows, "load.1m".
 type PerfSeries struct {
 	Device string    `json:"device"`
 	Metric string    `json:"metric"`

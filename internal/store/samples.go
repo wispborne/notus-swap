@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,11 +31,12 @@ var tierKeep = map[int]time.Duration{TierSecond: 24 * time.Hour, TierMinute: 30 
 //
 // notus-swap's own sources are "gpu:<pci address>" (kind "gpu"),
 // "igpu:<pci>" (built-in graphics, kind "igpu"), "gpus" (all dedicated cards
-// added up), "cpu", and "system" (the at-the-wall estimate).
+// added up), "cpu", and "system" (the at-the-wall estimate). The "cpu" row's
+// Watts is there every second, and its TempC and ClockMHz every few seconds.
 //
 // Readings from llama-swap's performance monitor (metrics.PerfPoller) are
-// "core:<n>" (kind "core": one CPU core's Busy) and "ram" (kind "ram": the
-// Mem and Swap fields). Fan and MemTempC are added to the "gpu:" and "igpu:"
+// "core:<n>" (kind "core": one CPU core's Busy), "ram" (kind "ram": the
+// Mem and Swap fields) and the "cpu" row's Load. Fan and MemTempC are added to the "gpu:" and "igpu:"
 // rows. llama-swap reads every few seconds, so these fill only some rows.
 type Sample struct {
 	Source    string   `json:"source"`
@@ -51,34 +53,113 @@ type Sample struct {
 	MemTotal  *float64 `json:"mem_total,omitempty"`
 	SwapUsed  *float64 `json:"swap_used,omitempty"`
 	SwapTotal *float64 `json:"swap_total,omitempty"`
+	ClockMHz  *float64 `json:"clock_mhz,omitempty"` // the CPU cores' average clock
+	// Load is the 1-minute load average: how many programs were running or
+	// waiting for a CPU core. Windows has none.
+	Load *float64 `json:"load,omitempty"`
 }
 
-// InsertSamples stores one second's readings. A row that already exists
-// for that second and source keeps the fields this one leaves nil, because
-// notus-swap's sampler and the llama-swap poller each write part of a GPU's
-// row.
+// sampleQueue keeps new samples in memory for a few seconds, so they reach the
+// disk in one write instead of one a second.
+type sampleQueue struct {
+	mu    sync.Mutex
+	rows  []queuedSample
+	since time.Time // when the oldest queued sample was queued
+	// changed is the oldest second written since the last rollup, or 0.
+	// Rollups start there.
+	changed int64
+}
+
+type queuedSample struct {
+	ts int64
+	Sample
+}
+
+// sampleFlushEvery is how long samples wait in memory. A crash or a power cut
+// loses at most this much.
+const sampleFlushEvery = 10 * time.Second
+
+// QueueSamples keeps one second's readings in memory, and writes everything
+// queued once the oldest has waited sampleFlushEvery. The methods that read
+// samples write the queue first, so they never miss any.
+func (s *Store) QueueSamples(ctx context.Context, at time.Time, rows []Sample) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	q := &s.samples
+	q.mu.Lock()
+	if len(q.rows) == 0 {
+		q.since = time.Now()
+	}
+	for _, r := range rows {
+		q.rows = append(q.rows, queuedSample{at.Unix(), r})
+	}
+	due := time.Since(q.since) >= sampleFlushEvery
+	q.mu.Unlock()
+	if !due {
+		return nil
+	}
+	return s.FlushSamples(ctx)
+}
+
+// InsertSamples stores one second's readings at once.
 func (s *Store) InsertSamples(ctx context.Context, at time.Time, rows []Sample) error {
+	if err := s.QueueSamples(ctx, at, rows); err != nil {
+		return err
+	}
+	return s.FlushSamples(ctx)
+}
+
+// FlushSamples writes the queued samples. A row that already exists for that
+// second and source keeps the fields the new one leaves nil, because
+// notus-swap's sampler and the llama-swap poller each write part of a row.
+func (s *Store) FlushSamples(ctx context.Context) error {
+	q := &s.samples
+	q.mu.Lock()
+	rows := q.rows
+	q.rows = nil
+	q.mu.Unlock()
+	if len(rows) == 0 {
+		return nil
+	}
+	// The caller may be a page that has since been closed. The samples must
+	// be written anyway.
+	ctx = context.WithoutCancel(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	ts := at.Unix()
+	// Preparing the statement takes longer than running it, so it is
+	// prepared once per write.
+	insert, err := tx.PrepareContext(ctx, insertSample)
+	if err != nil {
+		return err
+	}
+	defer insert.Close()
+	oldest := rows[0].ts
 	for _, r := range rows {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO samples (tier, ts, source, kind, `+sampleCols+`)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT (tier, source, ts) DO UPDATE SET kind = excluded.kind, `+keepCols,
-			TierSecond, ts, r.Source, r.Kind, r.Watts, r.TempC, r.VRAMUsed, r.VRAMTotal, r.Busy,
-			r.Fan, r.MemTempC, r.MemUsed, r.MemFree, r.MemTotal, r.SwapUsed, r.SwapTotal); err != nil {
+		oldest = min(oldest, r.ts)
+		if _, err := insert.ExecContext(ctx,
+			TierSecond, r.ts, r.Source, r.Kind, r.Watts, r.TempC, r.VRAMUsed, r.VRAMTotal, r.Busy,
+			r.Fan, r.MemTempC, r.MemUsed, r.MemFree, r.MemTotal, r.SwapUsed, r.SwapTotal, r.ClockMHz, r.Load); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	q.mu.Lock()
+	if q.changed == 0 || oldest < q.changed {
+		q.changed = oldest
+	}
+	q.mu.Unlock()
+	s.cache.changed(TierSecond, oldest)
+	return nil
 }
 
 // The reading columns, in the order of Sample's fields.
-const sampleCols = `watts, temp_c, vram_used, vram_total, busy, fan, mem_temp_c, mem_used, mem_free, mem_total, swap_used, swap_total`
+const sampleCols = `watts, temp_c, vram_used, vram_total, busy, fan, mem_temp_c, mem_used, mem_free, mem_total, swap_used, swap_total, clock_mhz, load1`
 
 // keepCols sets each reading column to the new value, or keeps the old one
 // where the new one is NULL.
@@ -93,19 +174,81 @@ var keepCols = func() string {
 	return b.String()
 }()
 
+var insertSample = `INSERT INTO samples (tier, ts, source, kind, ` + sampleCols + `)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT (tier, source, ts) DO UPDATE SET kind = excluded.kind, ` + keepCols
+
 // sampleAvg averages each reading column over a bucket. Totals take the
 // largest value instead.
 const sampleAvg = `AVG(watts), AVG(temp_c), AVG(vram_used), MAX(vram_total), AVG(busy), AVG(fan), AVG(mem_temp_c),
-	AVG(mem_used), AVG(mem_free), MAX(mem_total), AVG(swap_used), MAX(swap_total)`
+	AVG(mem_used), AVG(mem_free), MAX(mem_total), AVG(swap_used), MAX(swap_total), AVG(clock_mhz), AVG(load1)`
+
+// readings lists where each of sampleCols is scanned to.
+func (p *Sample) readings() []any {
+	return []any{&p.Watts, &p.TempC, &p.VRAMUsed, &p.VRAMTotal, &p.Busy, &p.Fan, &p.MemTempC,
+		&p.MemUsed, &p.MemFree, &p.MemTotal, &p.SwapUsed, &p.SwapTotal, &p.ClockMHz, &p.Load}
+}
 
 // Rollup averages finished minutes of 1-second rows into minute rows, and
 // finished hours of minute rows into hour rows, for buckets that start after
 // since. Rerunning it over the same window gives the same result. It then
 // deletes rows past their tier's keep time.
 func (s *Store) Rollup(ctx context.Context, now time.Time, since time.Duration) error {
+	return s.rollupFrom(ctx, now, now.Add(-since).Unix())
+}
+
+// RollupNew is Rollup for only the minutes and hours with samples written
+// since the last rollup. That is usually the last minute, so it reads a few
+// hundred rows. It is called every minute.
+func (s *Store) RollupNew(ctx context.Context, now time.Time) error {
+	return s.rollupFrom(ctx, now, now.Unix())
+}
+
+// RollupMissed is Rollup for everything since the last run of notus-swap,
+// at most 30 days. Going back a further 3 hours covers samples the last run
+// stored but had not averaged yet.
+func (s *Store) RollupMissed(ctx context.Context, now time.Time) error {
+	from := now.Add(-tierKeep[TierMinute]).Unix()
+	var last sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT MAX(ts) FROM samples WHERE tier = ?`, TierMinute).Scan(&last); err != nil {
+		return err
+	}
+	if last.Valid {
+		from = max(from, last.Int64-3*3600)
+	}
+	return s.rollupFrom(ctx, now, from)
+}
+
+// rollupFrom rolls up the buckets from from on, or from the oldest second
+// changed since the last rollup when that is earlier.
+func (s *Store) rollupFrom(ctx context.Context, now time.Time, from int64) error {
+	if err := s.FlushSamples(ctx); err != nil {
+		return err
+	}
+	q := &s.samples
+	q.mu.Lock()
+	if q.changed != 0 {
+		from = min(from, q.changed)
+	}
+	// The unfinished minute is left for the next rollup.
+	q.changed = min(now.Unix(), max(from, now.Unix()/TierMinute*TierMinute))
+	q.mu.Unlock()
+	err := s.rollup(ctx, now, from)
+	if err != nil {
+		q.mu.Lock()
+		q.changed = min(q.changed, from)
+		q.mu.Unlock()
+	}
+	return err
+}
+
+func (s *Store) rollup(ctx context.Context, now time.Time, from int64) error {
 	for _, step := range []struct{ from, to int }{{TierSecond, TierMinute}, {TierMinute, TierHour}} {
 		end := now.Unix() / int64(step.to) * int64(step.to) // start of the unfinished bucket
-		start := now.Add(-since).Unix() / int64(step.to) * int64(step.to)
+		start := from / int64(step.to) * int64(step.to)
+		if start >= end {
+			continue
+		}
 		if _, err := s.db.ExecContext(ctx,
 			`INSERT OR REPLACE INTO samples (tier, ts, source, kind, `+sampleCols+`)
 			 SELECT ?, (ts / ?) * ?, source, MAX(kind), `+sampleAvg+`
@@ -114,7 +257,9 @@ func (s *Store) Rollup(ctx context.Context, now time.Time, since time.Duration) 
 			step.to, step.to, step.to, step.from, start, end, step.to); err != nil {
 			return err
 		}
+		s.cache.changed(step.to, start)
 	}
+	s.cache.expire(time.Now())
 	for tier, keep := range tierKeep {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM samples WHERE tier = ? AND ts < ?`, tier, now.Add(-keep).Unix()); err != nil {
 			return err
@@ -144,42 +289,56 @@ func tierFor(now, from time.Time) int {
 // buckets of at least bucket seconds (rounded up to the tier size). It also
 // returns the bucket size used.
 func (s *Store) Series(ctx context.Context, now, from, to time.Time, bucket int64) ([]Point, int64, error) {
+	if err := s.FlushSamples(ctx); err != nil {
+		return nil, 0, err
+	}
 	tier := int64(tierFor(now, from))
 	if bucket < tier {
 		bucket = tier
 	}
 	bucket = (bucket + tier - 1) / tier * tier
-	sources, err := s.sampleSources(ctx, tier)
+	out, err := s.cachedSeries(ctx, tier, bucket, from.Unix(), to.Unix())
 	if err != nil {
 		return nil, 0, err
+	}
+	if out == nil {
+		out = []Point{} // for the JSON
+	}
+	return out, bucket, nil
+}
+
+// readSeries reads the buckets from from to to from the database.
+func (s *Store) readSeries(ctx context.Context, tier, bucket, from, to int64) ([]Point, error) {
+	sources, err := s.sampleSources(ctx, tier)
+	if err != nil {
+		return nil, err
 	}
 	// One query per source reads the primary key (tier, source, ts) in
 	// order. One query for all sources used the (tier, ts) index and looked
 	// up each row, which took about 1 s for 24 hours of 1-second rows.
-	out := []Point{}
+	var out []Point
 	for _, src := range sources {
 		if err := s.seriesOf(ctx, &out, src, tier, from, to, bucket); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Point) int { return cmp.Compare(a.T, b.T) })
-	return out, bucket, nil
+	return out, nil
 }
 
-func (s *Store) seriesOf(ctx context.Context, out *[]Point, source string, tier int64, from, to time.Time, bucket int64) error {
+func (s *Store) seriesOf(ctx context.Context, out *[]Point, source string, tier, from, to, bucket int64) error {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT (ts / ?) * ? AS b, MAX(kind), `+sampleAvg+`
 		 FROM samples WHERE tier = ? AND source = ? AND ts >= ? AND ts <= ?
 		 GROUP BY b`,
-		bucket, bucket, tier, source, from.Unix(), to.Unix())
+		bucket, bucket, tier, source, from, to)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		p := Point{Sample: Sample{Source: source}}
-		if err := rows.Scan(&p.T, &p.Kind, &p.Watts, &p.TempC, &p.VRAMUsed, &p.VRAMTotal, &p.Busy,
-			&p.Fan, &p.MemTempC, &p.MemUsed, &p.MemFree, &p.MemTotal, &p.SwapUsed, &p.SwapTotal); err != nil {
+		if err := rows.Scan(append([]any{&p.T, &p.Kind}, p.readings()...)...); err != nil {
 			return err
 		}
 		*out = append(*out, p)
@@ -211,7 +370,17 @@ func (s *Store) sampleSources(ctx context.Context, tier int64) ([]string, error)
 // EnergyWh adds up a source's energy between from and to, in watt-hours,
 // using the finest tier that covers the whole span.
 func (s *Store) EnergyWh(ctx context.Context, now, from, to time.Time, source string) (*float64, error) {
+	if err := s.FlushSamples(ctx); err != nil {
+		return nil, err
+	}
 	tier := tierFor(now, from)
+	if tier == TierSecond {
+		ws, found, err := s.secondsEnergy(ctx, source, from.Unix(), to.Unix())
+		if err != nil || !found {
+			return nil, err
+		}
+		return new(ws / 3600), nil
+	}
 	var wh sql.NullFloat64
 	err := s.db.QueryRowContext(ctx,
 		`SELECT SUM(watts) * ? / 3600.0 FROM samples WHERE tier = ? AND source = ? AND ts >= ? AND ts < ?`,

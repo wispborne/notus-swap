@@ -61,7 +61,7 @@ func (a *API) mcpHandler() http.Handler {
 		"One model's median prompt and output speeds on each llama.cpp build and launch command it has run with, newest first, and each command's arguments. Only requests that ran alone with enough tokens count."),
 		a.mcpModelSpeeds)
 	mcp.AddTool(s, tool("hardware_history", "Hardware history",
-		"GPU, CPU, RAM and whole-system readings over a time range: average, lowest and highest watts, temperature, VRAM, use, fan speed, RAM and swap for each source, and the energy used. Sources are gpu:<pci> (one card), igpu:<pci> (built-in graphics), gpus (all dedicated cards), cpu (CPU power), system (an estimate at the wall), core:<n> (one CPU core's use) and ram (RAM and swap). core:<n>, ram, fan speed and VRAM temperature come from llama-swap's performance monitor. Set points to also get a series."),
+		"GPU, CPU, RAM and whole-system readings over a time range: average, lowest and highest watts, temperature, VRAM, use, clock speed, load average, fan speed, RAM and swap for each source, and the energy used. Sources are gpu:<pci> (one card), igpu:<pci> (built-in graphics), gpus (all dedicated cards), cpu (the CPU's power, temperature, clock speed and load average), system (an estimate at the wall), core:<n> (one CPU core's use) and ram (RAM and swap). core:<n>, ram, the load average, fan speed and VRAM temperature come from llama-swap's performance monitor. Set points to also get a series."),
 		a.mcpHardware)
 	if a.ReadOnly != nil {
 		mcp.AddTool(s, tool("query_sql", "Query the database",
@@ -368,6 +368,10 @@ func (a *API) mcpStatus(ctx context.Context, req *mcp.CallToolRequest, in hidden
 		Loaded         []model  `json:"loaded_models"`
 		GPUs           []gpuOut `json:"gpus"`
 		CPUWatts       *float64 `json:"cpu_watts"`
+		CPUBusy        *float64 `json:"cpu_busy_percent"`
+		CPULoad        *float64 `json:"cpu_load_average,omitempty"`
+		CPUTempC       *float64 `json:"cpu_temp_c,omitempty"`
+		CPUClockMHz    *float64 `json:"cpu_clock_mhz,omitempty"`
 		SystemWatts    *float64 `json:"system_watts_estimate"`
 		RAMUsedGiB     *float64 `json:"ram_used_gib"`
 		RAMGiB         *float64 `json:"ram_total_gib"`
@@ -375,6 +379,11 @@ func (a *API) mcpStatus(ctx context.Context, req *mcp.CallToolRequest, in hidden
 	}{
 		Version: a.Version, LlamaSwapUp: ls.Up, LlamaSwapError: ls.Error, Loaded: []model{}, GPUs: []gpuOut{}, InFlight: []flight{},
 		CPUWatts: round1(snap.CPUWatts), SystemWatts: round1(snap.SystemWatts), RAMUsedGiB: gib(snap.RAMUsed), RAMGiB: gib(snap.RAMTotal),
+	}
+	out.CPUTempC, out.CPUClockMHz = round1(snap.CPUTempC), round1(snap.CPUClockMHz)
+	if a.Perf != nil {
+		use := a.Perf.Latest(time.Now())
+		out.CPUBusy, out.CPULoad = round1(use.Busy), round1(use.Load)
 	}
 	for _, m := range ls.Models {
 		if visible(m.Model) {
@@ -615,6 +624,9 @@ func (a *API) mcpHardware(ctx context.Context, _ *mcp.CallToolRequest, in hardwa
 		MemTempC      *reading `json:"vram_temp_c,omitempty"`
 		RAMUsedGiB    *reading `json:"ram_used_gib,omitempty"`
 		SwapUsedGiB   *reading `json:"swap_used_gib,omitempty"`
+		ClockMHz      *reading `json:"clock_mhz,omitempty"`
+		Load          *reading `json:"load_average,omitempty"`
+		clock, load   reading
 		vram, w, t, b reading
 		fan, mt, ram  reading
 		swap          reading
@@ -637,10 +649,13 @@ func (a *API) mcpHardware(ctx context.Context, _ *mcp.CallToolRequest, in hardwa
 		s.mt.add(p.MemTempC, 1)
 		s.ram.add(p.MemUsed, 1<<30)
 		s.swap.add(p.SwapUsed, 1<<30)
+		s.clock.add(p.ClockMHz, 1)
+		s.load.add(p.Load, 1)
 	}
 	for _, s := range sums {
 		s.Watts, s.TempC, s.VRAMUsedGiB, s.BusyPercent = s.w.done(), s.t.done(), s.vram.done(), s.b.done()
 		s.FanPercent, s.MemTempC, s.RAMUsedGiB, s.SwapUsedGiB = s.fan.done(), s.mt.done(), s.ram.done(), s.swap.done()
+		s.ClockMHz, s.Load = s.clock.done(), s.load.done()
 	}
 	energy := func(src string) *float64 {
 		wh, err := a.Store.EnergyWh(ctx, now, from, to, src)
@@ -668,6 +683,8 @@ func (a *API) mcpHardware(ctx context.Context, _ *mcp.CallToolRequest, in hardwa
 			MemTempC    *float64 `json:"vram_temp_c,omitempty"`
 			RAMUsedGiB  *float64 `json:"ram_used_gib,omitempty"`
 			SwapUsedGiB *float64 `json:"swap_used_gib,omitempty"`
+			ClockMHz    *float64 `json:"clock_mhz,omitempty"`
+			Load        *float64 `json:"load_average,omitempty"`
 		}
 		gib := func(b *float64) *float64 {
 			if b == nil {
@@ -680,7 +697,7 @@ func (a *API) mcpHardware(ctx context.Context, _ *mcp.CallToolRequest, in hardwa
 		for _, p := range series {
 			if want(p.Source) {
 				bySource[p.Source] = append(bySource[p.Source], point{time.Unix(p.T, 0).Format(time.RFC3339), round1(p.Watts), round1(p.TempC),
-					gib(p.VRAMUsed), round1(p.Busy), round1(p.Fan), round1(p.MemTempC), gib(p.MemUsed), gib(p.SwapUsed)})
+					gib(p.VRAMUsed), round1(p.Busy), round1(p.Fan), round1(p.MemTempC), gib(p.MemUsed), gib(p.SwapUsed), round1(p.ClockMHz), round1(p.Load)})
 			}
 		}
 		out["series"], out["series_bucket_s"] = bySource, step

@@ -29,8 +29,15 @@ type Status struct {
 	// hidden, so the counts can add up to less than InFlight.
 	InFlightByModel map[string]int `json:"in_flight_by_model"`
 	CPUWatts   *float64 `json:"cpu_watts"`
-	CPUSource  string   `json:"cpu_source,omitempty"` // "rapl" or "ppt"
+	CPUSource  string   `json:"cpu_source,omitempty"` // "rapl", "energy_meter" or "ppt"
 	CPUProblem string   `json:"cpu_problem,omitempty"`
+	// CPUBusy is the average use of every core, in percent, and CPULoad the
+	// 1-minute load average. Both come from llama-swap.
+	CPUBusy *float64 `json:"cpu_busy"`
+	CPULoad *float64 `json:"cpu_load"`
+	// CPUTempC and CPUClockMHz are nil when the system doesn't report them.
+	CPUTempC    *float64 `json:"cpu_temp_c"`
+	CPUClockMHz *float64 `json:"cpu_clock_mhz"`
 	// SystemWatts estimates the whole machine at the wall. See metrics.Snapshot.
 	SystemWatts     *float64 `json:"system_watts"`
 	SystemBaseWatts float64  `json:"system_base_watts"`
@@ -65,6 +72,11 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 		CPUWatts: snap.CPUWatts, CPUSource: snap.CPUSource, CPUProblem: snap.CPUProblem, SystemWatts: snap.SystemWatts,
 		SystemBaseWatts: a.Metrics.BaseWatts, PSUEfficiency: a.Metrics.PSUEff, Privacy: a.privacy(r.Context()),
 		AppTitle: a.appTitle(r.Context()), RAMUsed: snap.RAMUsed, RAMTotal: snap.RAMTotal, UpdateAvailable: a.Updater != nil && a.Updater.UpdateAvailable() || a.LlamaUpdates != nil && a.LlamaUpdates.UpdateAvailable(),
+	}
+	s.CPUTempC, s.CPUClockMHz = snap.CPUTempC, snap.CPUClockMHz
+	if a.Perf != nil {
+		use := a.Perf.Latest(time.Now())
+		s.CPUBusy, s.CPULoad = use.Busy, use.Load
 	}
 	if s.GPUs == nil {
 		s.GPUs = []gpu.Reading{}

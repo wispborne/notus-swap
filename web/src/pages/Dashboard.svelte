@@ -23,6 +23,7 @@
   } from '../lib/dashboard/data'
   import { appTitle } from '../lib/appTitle.svelte'
   import { qualify } from '../lib/peerModels'
+  import { pollVisible } from '../lib/poll'
   import { peerStatus, reachable, serverName, servers } from '../lib/servers.svelte'
   import Gauge from '../lib/dashboard/Gauge.svelte'
   import Lists from '../lib/dashboard/Lists.svelte'
@@ -39,7 +40,7 @@
   import MemoryChart from '../lib/dashboard/MemoryChart.svelte'
   import { zoom } from '../lib/dashboard/zoom.svelte'
   import { privacy } from '../lib/privacy.svelte'
-  import { isSocketSensor, status } from '../lib/status.svelte'
+  import { isSocketSensor, status, type Status } from '../lib/status.svelte'
 
   // ---- Widgets and the default layout (12 columns) ----
   type Item = { id: string; x: number; y: number; w: number; h: number }
@@ -64,12 +65,15 @@
     choices?: Choice[]
     toggles?: Toggles
   }
+  const LAYER_COLORS = ['#ff7a9a', '#18ffff', '#7aa7ff']
   const WIDGETS: Record<string, Widget> = {
     g_power: { title: 'GPU power', minW: 2, minH: 3, gpu: { modes: ['highest', 'split', 'stacked', 'combined'], def: 'combined' } },
     g_vram: { title: 'VRAM', minW: 2, minH: 3, gpu: { modes: ['highest', 'split', 'stacked', 'combined'], def: 'split' } },
     g_ram: { title: 'RAM', minW: 2, minH: 3 },
     // Adding temperatures together means nothing, so there is no Combined.
     g_temp: { title: 'GPU temperature', minW: 2, minH: 3, gpu: { modes: ['highest', 'split', 'stacked'], def: 'stacked' } },
+    g_cpu: { title: 'CPU utilisation', minW: 2, minH: 3 },
+    g_cputemp: { title: 'CPU temperature', minW: 2, minH: 3 },
     t_energy: { title: 'Energy today', minW: 2, minH: 2 },
     t_speed: { title: 'Output speed', minW: 2, minH: 2 },
     t_ttft: { title: 'Time to first token', minW: 2, minH: 2 },
@@ -101,6 +105,7 @@
       minW: 4,
       minH: 4,
       choices: [{ key: 'show', title: 'Show', options: { both: 'Lines and heatmap', heat: 'Heatmap only', lines: 'Lines only' }, def: 'both' }],
+      toggles: { title: 'Readings', options: { temp: 'Temperature', clock: 'Clock', power: 'Power', load: 'Load average' } },
     },
     mem: {
       title: 'Memory',
@@ -132,11 +137,16 @@
     { id: 'jpt', x: 0, y: 23, w: 4, h: 5 },
     { id: 'rpm', x: 4, y: 23, w: 8, h: 5 },
     { id: 'gpus', x: 0, y: 28, w: 12, h: 4 },
-    { id: 'cpu', x: 0, y: 32, w: 12, h: 6 },
+    { id: 'g_cpu', x: 0, y: 32, w: 2, h: 3 },
+    { id: 'g_cputemp', x: 0, y: 35, w: 2, h: 3 },
+    { id: 'cpu', x: 2, y: 32, w: 10, h: 6 },
     { id: 'mem', x: 0, y: 38, w: 12, h: 4 },
   ]
   // Widgets each layout version added. A saved layout from before gets them at the bottom, once.
-  const ADDED: [number, string[]][] = [[6, ['gpus', 'cpu', 'mem']]]
+  const ADDED: [number, string[]][] = [
+    [6, ['gpus', 'cpu', 'mem']],
+    [7, ['g_cpu', 'g_cputemp']],
+  ]
 
   let items = $state<Item[]>([])
   // Positions as gridstack reports them. Kept outside Svelte's state so that
@@ -237,10 +247,8 @@
     try {
       localStorage.setItem('dashboard_range', r)
     } catch {}
-    refresh()
     const every = r === '15m' || r === '1h' ? 5_000 : r === '6h' || r === 'all' ? 15_000 : 60_000
-    const t = setInterval(refresh, every)
-    return () => clearInterval(t)
+    return pollVisible(refresh, every)
   })
 
   // ---- Layout: load, grid, save ----
@@ -271,7 +279,7 @@
   function save() {
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
-      const layout = { v: 6, items: items.map((it) => pos.get(it.id) ?? it), opts }
+      const layout = { v: 7, items: items.map((it) => pos.get(it.id) ?? it), opts }
       fetch('/notus/api/settings/dashboard_layout', { method: 'PUT', body: JSON.stringify(layout) })
     }, 600)
   }
@@ -313,11 +321,15 @@
       }
       for (const [v, ids] of ADDED) {
         if (!saved?.items || (saved.v ?? 1) >= v) continue
+        // Each goes to the right of the one before it while the row has room.
+        let last: Item | undefined
         for (const id of ids) {
           if (items.some((it) => it.id === id)) continue
           const d = DEFAULT.find((it) => it.id === id)!
           const bottom = Math.max(0, ...items.map((it) => it.y + it.h))
-          items = [...items, { ...d, x: 0, y: bottom }]
+          const next: Item = last && last.x + last.w + d.w <= 12 ? { ...d, x: last.x + last.w, y: last.y } : { ...d, x: 0, y: bottom }
+          items = [...items, next]
+          last = next
         }
         save()
       }
@@ -397,6 +409,23 @@
       ? withRam.map((m) => `${m.name}: ${(m.st!.ram_used! / 1024 ** 3).toFixed(1)} of ${(m.st!.ram_total! / 1024 ** 3).toFixed(1)} GB`).join('\n')
       : 'Available RAM includes reclaimable cache',
   )
+  // The CPU gauges show one arc per server, since adding up percentages or
+  // temperatures means nothing. The number is the highest.
+  function cpuGauge(read: (s: Status) => number | null | undefined, max: number, color: string) {
+    const all = machines.flatMap((m) => {
+      const v = m.st && read(m.st)
+      return v == null ? [] : [{ label: m.name, value: v, max }]
+    })
+    return {
+      value: all.length ? Math.max(...all.map((p) => p.value)) : null,
+      layers: all.length > 1 ? all.map((p, i) => ({ ...p, color: i === 0 ? color : LAYER_COLORS[(i - 1) % LAYER_COLORS.length] })) : [],
+      all,
+    }
+  }
+  const cpuBusy = $derived(cpuGauge((s) => s.cpu_busy, 100, C.cpu))
+  const cpuTemp = $derived(cpuGauge((s) => s.cpu_temp_c, 100, C.primary))
+  const perServer = (parts: { label: string; value: number }[], unit: string) =>
+    parts.length > 1 ? parts.map((p) => `${p.label}: ${Math.round(p.value)}${unit}`).join('\n') : ''
   const totalWatts = $derived.by(() => {
     const w = machines.map((m) => m.st?.total_watts).filter((v): v is number => v != null)
     return w.length ? w.reduce((a, b) => a + b, 0) : null
@@ -420,7 +449,6 @@
   // first card takes the widget's colour and the others take `LAYER_COLORS`. These are far from
   // every widget's colour, because layers of close colours could not be told apart.
   type Part = { card: string; value: number; max: number }
-  const LAYER_COLORS = ['#ff7a9a', '#18ffff', '#7aa7ff']
   function byMode(id: string, color: string, parts: Part[], whole: { value: number | null; max: number }, rank: (p: Part) => number) {
     const mode = gpuMode(id)
     const none = { card: '', segments: [] as Part[], layers: [] as (Part & { label: string; color: string })[] }
@@ -580,6 +608,10 @@
             <Gauge value={ramUsed} max={ramTotal} unit="GB" label="RAM in use" color={C.ram} detail={ramDetail} warnAt={ramTotal * 0.85} dangerAt={ramTotal * 0.95} warnNote="nearly full" />
           {:else if it.id === 'g_temp'}
             <Gauge value={gpuTemp.value} max={110} unit="°C" label={cards.length > 1 ? withCard('hottest GPU', gpuTemp.card) : 'GPU hotspot'} color={C.primary} segments={gpuTemp.segments} layers={gpuTemp.layers} detail={perCard((g) => `${Math.round(g.temp_c ?? 0)} °C`)} warnAt={90} dangerAt={100} />
+          {:else if it.id === 'g_cpu'}
+            <Gauge value={cpuBusy.value} max={100} unit="%" label="CPU utilisation" color={C.cpu} layers={cpuBusy.layers} detail={perServer(cpuBusy.all, '%')} />
+          {:else if it.id === 'g_cputemp'}
+            <Gauge value={cpuTemp.value} max={100} unit="°C" label="CPU temperature" color={C.primary} layers={cpuTemp.layers} detail={cpuTemp.value == null ? 'Not reported by this system' : perServer(cpuTemp.all, ' °C')} warnAt={90} dangerAt={100} />
           {:else if it.id === 't_energy'}
             <div class="text-[26px] leading-tight font-semibold num">{data?.energy.today_system_wh != null ? `≈ ${kwh(data.energy.today_system_wh)}` : kwh(data?.energy.today_gpu_wh)}</div>
             <div class="text-[11px] text-muted">
@@ -651,7 +683,7 @@
             <div class="flex h-full flex-col gap-2">
               {#each hosts as h (h.prefix)}
                 <div class="min-h-0 flex-1">
-                  {#if it.id === 'cpu'}<CpuChart {data} host={h} named={hosts.length > 1} show={pick('cpu', 'show') as 'both' | 'heat' | 'lines'} />{:else}<MemoryChart {data} host={h} named={hosts.length > 1} swap={pick('mem', 'swap') as 'used' | 'always' | 'never'} cache={pick('mem', 'cache') === 'show'} />{/if}
+                  {#if it.id === 'cpu'}<CpuChart {data} host={h} named={hosts.length > 1} show={pick('cpu', 'show') as 'both' | 'heat' | 'lines'} readings={shown('cpu')} />{:else}<MemoryChart {data} host={h} named={hosts.length > 1} swap={pick('mem', 'swap') as 'used' | 'always' | 'never'} cache={pick('mem', 'cache') === 'show'} />{/if}
                 </div>
               {/each}
             </div>
