@@ -63,7 +63,7 @@ clients → notus-swap (:8080) → llama-swap (127.0.0.1:8081) → model servers
   - NVIDIA GPUs are read through `nvidia-smi`, on Linux and Windows.
   - AMD GPUs are read from sysfs (`/sys/class/drm`), on Linux only.
   - CPU power comes from RAPL (`/sys/class/powercap`) on Linux, and from the Energy Meter counters on Windows 11, on CPUs that have them. Without it there is no whole-machine power estimate.
-  - The CPU's temperature is read on Linux only, and its clock speed on Linux and Windows.
+  - The CPU's temperature is read on Linux, and on Windows while MSI Afterburner runs with CPU temperature turned on in its Monitoring settings. Its clock speed is read on Linux and Windows.
   - RAM is read on Linux and Windows.
   
   The proxy, request viewer, config editor and updates work on all three.

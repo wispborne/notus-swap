@@ -99,6 +99,9 @@ func (m *Meter) Read() Reading {
 
 func (m *Meter) read() Reading {
 	var r Reading
+	if t, err := afterburnerTemp(); err == nil {
+		r.TempC = &t
+	}
 	if m.query == 0 {
 		return r
 	}
@@ -168,6 +171,11 @@ func (m *Meter) Inspect() Inspection {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	in := Inspection{Reading: m.read(), TempFrom: []string{}, ClockFrom: []string{}, WattsFrom: []string{}, Cores: m.cores}
+	if in.TempC != nil {
+		in.TempFrom = []string{"MSI Afterburner"}
+	} else if _, err := afterburnerTemp(); err != nil {
+		in.TempProblem = err.Error()
+	}
 	if in.ClockMHz != nil {
 		in.ClockFrom = []string{perfCounter, baseCounter}
 	}
