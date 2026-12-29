@@ -210,6 +210,11 @@ export interface ListFilter {
   issue?: string
   /** Only requests started at or after this time, in unix ms. */
   since?: number
+  /**
+   * '0' leaves out the models hidden on the server that answers. 'auto' does
+   * so only while its own "Show hidden models" is off.
+   */
+  hidden?: '0' | 'auto'
 }
 
 async function getJSON<T>(url: string): Promise<T> {
@@ -227,6 +232,7 @@ function listURL(f: ListFilter, before?: number, limit = 100, server = '') {
   if (f.state) p.set('state', f.state)
   if (f.issue) p.set('issue', f.issue)
   if (f.since) p.set('since', String(f.since))
+  if (f.hidden) p.set('hidden', f.hidden)
   if (before) p.set('before', String(before))
   p.set('limit', String(limit))
   return api(server, `/notus/api/requests?${p}`)
@@ -238,10 +244,10 @@ let early: { url: string; at: number; list: Promise<RequestList> } | null = null
 
 /**
  * Starts loading the Requests page's first list while the privacy settings
- * are still loading.
+ * are still loading. So the server decides whether hidden models are left out.
  */
 export function prefetchRequests(f: ListFilter, limit?: number) {
-  const url = listURL(f, undefined, limit)
+  const url = listURL({ ...f, hidden: 'auto' }, undefined, limit)
   const list = getJSON<RequestList>(url)
   list.catch(() => {}) // the page sees the error when it takes this
   early = { url, at: Date.now(), list }
@@ -252,7 +258,7 @@ export function listRequests(f: ListFilter, before?: number, limit = 100, server
   const url = listURL(f, before, limit, server)
   const e = early
   early = null
-  if (e?.url === url && Date.now() - e.at <= 10_000) return e.list
+  if (e?.url === listURL({ ...f, hidden: 'auto' }, before, limit, server) && Date.now() - e.at <= 10_000) return e.list
   return getJSON<RequestList>(url)
 }
 

@@ -81,6 +81,7 @@ Returns `{"requests": [...], "models": [...]}`, newest first, without the reques
 | `state` | `in_flight`, `done`, `failed`, `client_gone`, `interrupted` or `cancelled`. |
 | `q` | Text to find in the prompt previews (`preview`, `preview_end`, `last_preview`) or in the model name. |
 | `issue` | Only requests flagged with this kind of problem, such as `token_limit` or `context_full`. `any` matches any kind. Muted kinds don't count. |
+| `hidden` | `0` leaves out models hidden on the Settings page. `auto` does so only while "Show hidden models" is off. Without it, hidden models are listed too. |
 
 Each request has, among other fields:
 

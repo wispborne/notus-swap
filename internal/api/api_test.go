@@ -270,6 +270,16 @@ func TestLiveFeedListAndDetail(t *testing.T) {
 	if !st2.Privacy.ShowHidden || len(st2.Privacy.HiddenModels) != 1 || st2.Privacy.HiddenModels[0] != "qwen" {
 		t.Errorf("privacy after set: %+v", st2.Privacy)
 	}
+
+	// The list leaves out hidden models only when asked to. With "auto", the
+	// "show hidden models" switch decides, and it is on.
+	for query, want := range map[string]int{"": 1, "?hidden=auto": 1, "?hidden=0": 0} {
+		var l struct{ Requests []json.RawMessage }
+		getJSON(t, srv.URL+"/notus/api/requests"+query, &l)
+		if len(l.Requests) != want {
+			t.Errorf("requests%s: %d, want %d", query, len(l.Requests), want)
+		}
+	}
 }
 
 func getJSON(t *testing.T, url string, v any) {

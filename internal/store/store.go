@@ -552,8 +552,11 @@ type ListOptions struct {
 	// ID only, so an alias's requests from before it moved to this model
 	// stay with the model that answered them.
 	Models []string
-	State  string
-	Search string // matched against the prompt previews and the model
+	// NotModels leaves out requests answered by a model with any of these
+	// names, matched the same way.
+	NotModels []string
+	State     string
+	Search    string // matched against the prompt previews and the model
 	// Since and Until limit the start time; zero means no limit.
 	Since, Until time.Time
 	// Issue keeps only requests with an issue of this kind, or with any
@@ -589,6 +592,11 @@ func (s *Store) List(ctx context.Context, o ListOptions) ([]Record, error) {
 	if len(o.Models) > 0 {
 		in, names := inList(o.Models)
 		q += ` AND COALESCE(r.model_id, r.model) IN ` + in
+		args = append(args, names...)
+	}
+	if len(o.NotModels) > 0 {
+		in, names := inList(o.NotModels)
+		q += ` AND COALESCE(r.model_id, r.model) NOT IN ` + in
 		args = append(args, names...)
 	}
 	if o.State != "" {

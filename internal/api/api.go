@@ -88,7 +88,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	r.handle("GET /notus/api/{$}", "This list of endpoints.", a.index)
 	r.handle("GET /notus/api/health", "Whether notus-swap is up, its version, and any restart waiting.", a.health)
 	r.handle("GET /notus/api/status", "Now: llama-swap's state and models, GPUs, CPU and system watts, RAM, requests in flight.", a.status)
-	r.handle("GET /notus/api/requests", "Request history without bodies, newest first. Query: limit, before (ID, for paging), since and until (unix ms), model, state, q (search), issue.", a.list)
+	r.handle("GET /notus/api/requests", "Request history without bodies, newest first. Query: limit, before (ID, for paging), since and until (unix ms), model, state, q (search), issue, hidden (0 leaves out hidden models).", a.list)
 	r.handle("GET /notus/api/requests/{id}", "One request with its request and response bodies and the parsed output. Live output while in flight.", a.get)
 	r.handle("POST /notus/api/requests/{id}/cancel", "Cancel a request in flight.", a.cancel)
 	r.handle("POST /notus/api/requests/{id}/retry", "Send a finished request's stored body again. Returns the new request's ID.", a.retry)
@@ -226,10 +226,11 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, h)
 }
 
-// list: GET /notus/api/requests?before=ID&limit=N&since=MS&until=MS&model=M&state=S&q=TEXT&issue=KIND
+// list: GET /notus/api/requests?before=ID&limit=N&since=MS&until=MS&model=M&state=S&q=TEXT&issue=KIND&hidden=0
 // since and until are unix milliseconds and limit the start time.
 // issue=any keeps requests with any issue. model=M keeps requests that used
-// the model's ID or any of its aliases. The first page (no "before") also
+// the model's ID or any of its aliases. hidden=0 leaves out hidden models, and
+// hidden=auto does so only while they are hidden. The first page (no "before") also
 // lists every model seen by ID, for the filter.
 func (a *API) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -249,6 +250,13 @@ func (a *API) list(w http.ResponseWriter, r *http.Request) {
 	}
 	if m := q.Get("model"); m != "" {
 		o.Models = a.modelNames(m)
+	}
+	if h := q.Get("hidden"); h == "0" || h == "auto" {
+		if p := a.privacy(r.Context()); h == "0" || !p.ShowHidden {
+			for _, m := range p.HiddenModels {
+				o.NotModels = append(o.NotModels, a.modelNames(m)...)
+			}
+		}
 	}
 	recs, err := a.Store.List(r.Context(), o)
 	if err != nil {

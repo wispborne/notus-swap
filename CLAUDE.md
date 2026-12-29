@@ -298,6 +298,7 @@ notus-swap is a **separate layer**, not a fork. This is decided.
   - Filter in one place per data source; don't scatter checks across components.
   - The UI side is `web/src/lib/privacy.svelte.ts`. `privacy.visible(model)` checks a single model. `privacy.dashboard(data)` filters the Dashboard's data once, before any widget sees it. The settings arrive with every `/notus/api/status` poll, so a change on one device reaches every open page within 2 s. `App.svelte` shows no page until the settings have been read once.
   - The places that filter are the status bar's loaded models, the Requests rows and model dropdown, the Dashboard data, the models table, and the in-flight list. Any new place that shows a model name must go through `privacy.visible`.
+  - The Requests page asks each server to leave hidden models out (`hidden=0` on `GET /notus/api/requests`), and drops live ones as they arrive. Otherwise a page of requests that all went to hidden models would show nothing. A change to a server's hidden models loads the list again. The list loaded before the privacy settings are read uses `hidden=auto`, where the server's own switch decides.
   - On the Settings page, hidden names stay covered until clicked while the toggle is off, so that page can be screenshotted too.
 
 ### UI

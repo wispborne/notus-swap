@@ -10,6 +10,7 @@
   import { heatColor, heatMap, type HeatColumn } from '../lib/heat'
   import { allInVRAMNote, expertShares } from '../lib/experts'
   import { rowChips } from '../lib/notable'
+  import { privacy } from '../lib/privacy.svelte'
   import { modelId } from '../lib/modelIds.svelte'
   import { knownModel } from '../lib/modelNames.svelte'
   import RequestDetail from '../lib/RequestDetail.svelte'
@@ -62,7 +63,7 @@
 
   const filter = $derived.by<ListFilter>(() => {
     const ms = ranges.find(([v]) => v === range)?.[2]
-    return { q: q.trim(), model, state: stateFilter, issue, since: ms ? Date.now() - ms : undefined }
+    return { q: q.trim(), model, state: stateFilter, issue, since: ms ? Date.now() - ms : undefined, hidden: privacy.showHidden ? undefined : '0' }
   })
 
   $effect(() => {
@@ -290,9 +291,26 @@
     else untrack(() => load(true))
   })
 
+  // The servers leave out hidden models themselves, so a page isn't filled
+  // with rows that can't be shown. When a server's hidden models change, its
+  // list is no longer right.
+  const hiddenSeen: Record<string, string> = {}
+  $effect(() => {
+    let changed = false
+    for (const s of targets) {
+      const list = s ? peerStatus.get(s)?.current?.privacy.hidden_models : privacy.hidden
+      if (!list) continue
+      const key = [...list].sort().join('\n')
+      if (hiddenSeen[s] !== undefined && hiddenSeen[s] !== key) changed = true
+      hiddenSeen[s] = key
+    }
+    if (changed && !privacy.showHidden) untrack(() => load(true))
+  })
+
   function matches(r: Summary) {
     const f = filter
     if (!targets.includes(r.server ?? '')) return false
+    if (!modelView(r.server).visible(servedModel(r))) return false
     if (f.model && modelView(r.server).id(servedModel(r)) !== (r.server ? f.model : modelId(f.model))) return false
     if (f.state && r.state !== f.state) return false
     if (f.since && r.started_at < f.since) return false
