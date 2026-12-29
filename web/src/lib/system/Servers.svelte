@@ -9,6 +9,7 @@
   import { serverIconNames, serverIcons } from '../serverIcons'
   import { serverColors, serverIcon, serverName, servers, serverTone, stateWords, type Server } from '../servers.svelte'
   import { status } from '../status.svelte'
+  import { updateAll } from './updateAll.svelte'
 
   interface Probe {
     url: string
@@ -18,6 +19,7 @@
     clock_gap_ms: number
   }
 
+  let section = $state<HTMLElement>()
   let error = $state('')
 
   async function refresh() {
@@ -25,7 +27,10 @@
     if (res.ok) servers.apply((await res.json()).servers)
   }
   onMount(() => {
-    servers.load()
+    servers.load().then(() => {
+      // The reload after this server's own update comes back to this list.
+      if (updateAll.resume()) section?.scrollIntoView()
+    })
   })
 
   /** Sends a call, then reads the list again. Returns false on an error. */
@@ -40,6 +45,17 @@
       error = e instanceof Error ? e.message : String(e)
       return false
     }
+  }
+
+  // ---- Updating every server ----
+  async function restartNow(id: string) {
+    if (!confirm('Restart now? Streaming answers have 10 seconds to finish. Any unfinished answers are then cut off.')) return
+    error = ''
+    await updateAll.restartNow(id).catch((e) => (error = `Restart failed: ${e.message}`))
+  }
+  async function cancelUpdate(id: string) {
+    error = ''
+    await updateAll.cancel(id).catch((e) => (error = `Couldn't cancel the update: ${e.message}`))
   }
 
   // ---- Adding ----
@@ -185,8 +201,16 @@
 
 <svelte:window onclick={windowClick} />
 
-<section id="servers" class="mb-4 scroll-mt-[calc(var(--bar-h)_+_14px)] rounded-lg border border-line bg-panel p-4">
-  <h2 class="text-sm font-semibold">Servers</h2>
+<section bind:this={section} id="servers" class="mb-4 scroll-mt-[calc(var(--bar-h)_+_14px)] rounded-lg border border-line bg-panel p-4">
+  <div class="flex items-center gap-3">
+    <h2 class="text-sm font-semibold">Servers</h2>
+    {#if servers.many}
+      <span class="flex-1"></span>
+      <button class="{btn} text-[12.5px]" title="Update notus-swap on every server that answers" disabled={updateAll.running} onclick={() => updateAll.start()}
+        >{updateAll.running ? 'Updating…' : 'Update all servers'}</button
+      >
+    {/if}
+  </div>
 
   {#if error}<p class="mt-2 text-[12.5px] text-err">{error}</p>{/if}
 
@@ -251,6 +275,23 @@
                 {#if s.version}· notus-swap {s.version}{/if}
               {/if}
             </div>
+            {#if updateAll.rows[s.id]}
+              {@const u = updateAll.rows[s.id]}
+              <div class="mt-0.5 flex flex-wrap items-center gap-2 {u.phase === 'failed' ? 'text-err' : u.phase === 'updated' ? 'text-primary' : 'text-muted'}">
+                {#if u.phase === 'checking'}Checking for updates…
+                {:else if u.phase === 'installing'}Updating to {u.tag}…
+                {:else if u.phase === 'restarting' && u.inFlight}
+                  Waiting for {u.inFlight} {u.inFlight === 1 ? 'request' : 'requests'} to finish.
+                  <button class={btn} onclick={() => restartNow(s.id)}>Restart now</button>
+                  <button class={btn} onclick={() => cancelUpdate(s.id)}>Cancel</button>
+                {:else if u.phase === 'restarting'}Restarting notus-swap…
+                {:else if u.phase === 'updated'}Updated to {u.tag}.
+                {:else if u.phase === 'current'}Already up to date.
+                {:else if u.phase === 'off'}Updates are off.
+                {:else if u.phase === 'skipped'}Not updated.
+                {:else}Update failed: {u.error}.{/if}
+              </div>
+            {/if}
             {#if !s.self && s.state === 'needs_update'}
               <div class="mt-0.5 text-warn">Data from these two server versions can't be shown together. Update both servers to the same release.</div>
             {/if}
