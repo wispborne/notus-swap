@@ -312,12 +312,13 @@ notus-swap is a **separate layer**, not a fork. This is decided.
 - Navigation is a collapsible left sidebar. Its pages are links (`data-nav`), so they open in a new tab with a middle-click. Its pages can be dragged into another order, saved per browser (`sidebar_order`, `lib/navOrder.svelte.ts`). The collapse button is at the bottom. The current page has a green bar on the sidebar's left edge. The sidebar stays in view while the page scrolls. A thin status bar across the top of every page shows each server's name, after the server's icon coloured by llama-swap's state (green up, amber up with an error, red down; or the server's own state when it doesn't answer, such as grey for asleep). This server's name opens llama-swap's own page. Then, by default in this order:
   - how many requests are in flight, as a dot that pulses while one runs and the number
   - VRAM and RAM in use
+  - CPU use and temperature, or whichever of the two the server reports. The tooltip adds the busiest logical processor, load average, clock and power. The temperature turns amber at 90 °C and red at 100 °C
   - GPU watts, then the system estimate
   - which models are loaded. This is last because its width changes as models load and unload.
 
   Rows are 15 px (`auto-rows-[15px]`), the height of a line of its text, so every row and its 7 px dots sit on whole pixels.
 
-  Items can be dragged on the bar, or moved and hidden from the "⋯" menu at its right end (`lib/statusItems.svelte.ts`). The choice is saved per browser (`statusbar_items`).
+  Items can be dragged on the bar, or moved and hidden from the "⋯" menu at its right end (`lib/statusItems.svelte.ts`). The choice is saved per browser (`statusbar_items`). An item added in a later version is placed after the item it follows by default.
 - App title: the name in the status bar's corner and on the browser tab. It is the server-side `app_title` setting (empty means "notus-swap"), sent with every `/notus/api/status` poll, so every browser shows the same one. `lib/appTitle.svelte.ts` keeps a copy in `localStorage`, which the inline script in `index.html` uses to set the tab title before the page draws.
 - Model labels: every page shows a model by its name (the `name` in llama-swap's config) or by its ID, picked on the Settings page and saved per browser (`model_labels`, `lib/modelNames.svelte.ts`). The default is the name. A model without a name shows its ID either way. Use `modelLabel(model)` for any model shown, and `modelTitle(model)` for its tooltip, which gives both the name and the ID (and the alias a request used). `lib/modelNames.svelte.ts` also finds a model by ID or alias.
 - Aliases: requests store the model name the client sent, which may be an alias from llama-swap's config. Everything that groups, colours, hides or counts by model goes by the model's ID, so an alias's requests count as its model.

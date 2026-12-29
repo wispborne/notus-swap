@@ -2,13 +2,14 @@
 // phone and a desktop can differ. Whether llama-swap is up is the dot before
 // each server's name, not an item; saved lists that still name it drop it.
 
-export const itemIds = ['requests', 'vram', 'ram', 'power', 'system', 'models'] as const
+export const itemIds = ['requests', 'vram', 'ram', 'cpu', 'power', 'system', 'models'] as const
 export type ItemId = (typeof itemIds)[number]
 
 export const itemLabels: Record<ItemId, string> = {
   requests: 'Active requests',
   vram: 'VRAM',
   ram: 'RAM',
+  cpu: 'CPU',
   power: 'GPU power',
   system: 'System power',
   models: 'Loaded models',
@@ -24,9 +25,12 @@ function saved(): Item[] {
     const list = JSON.parse(localStorage.getItem(key) ?? 'null')
     if (!Array.isArray(list)) return defaults()
     const known = list.filter((i): i is Item => itemIds.includes(i?.id) && typeof i.on === 'boolean')
-    const ids = new Set(known.map((i) => i.id))
-    // Items added in a later version go at the end, shown.
-    return [...known.filter((i, n) => known.findIndex((j) => j.id === i.id) === n), ...defaults().filter((i) => !ids.has(i.id))]
+    const out = known.filter((i, n) => known.findIndex((j) => j.id === i.id) === n)
+    // Items added in a later version are shown, after the item they follow by default.
+    itemIds.forEach((id, n) => {
+      if (!out.some((i) => i.id === id)) out.splice(out.findIndex((i) => i.id === itemIds[n - 1]) + 1, 0, { id, on: true })
+    })
+    return out
   } catch {
     return defaults()
   }

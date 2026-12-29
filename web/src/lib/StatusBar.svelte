@@ -105,6 +105,17 @@
       systemTooltip: systemTooltip(s, dedicatedWatts),
     }
   }
+
+  function cpuTooltip(s: Status) {
+    const lines: string[] = []
+    if (s.cpu_busy != null) lines.push(`Average of all logical processors: ${Math.round(s.cpu_busy)}%`)
+    if (s.cpu_peak != null) lines.push(`Busiest logical processor: ${Math.round(s.cpu_peak)}%`)
+    if (s.cpu_load != null) lines.push(`Load average: ${s.cpu_load.toFixed(1)}`)
+    if (s.cpu_temp_c != null) lines.push(`Temperature: ${Math.round(s.cpu_temp_c)} °C`)
+    if (s.cpu_clock_mhz != null) lines.push(`Clock: ${(s.cpu_clock_mhz / 1000).toFixed(2)} GHz`)
+    if (s.cpu_watts != null) lines.push(`Power: ${Math.round(s.cpu_watts)} W`)
+    return lines.join('\n')
+  }
   type Figures = ReturnType<typeof figures>
 
   function systemTooltip(s: Status, dedicatedWatts: number) {
@@ -134,6 +145,7 @@
       if (id === 'power') return s.total_watts != null
       if (id === 'system') return s.system_watts != null || !!s.cpu_problem
       if (id === 'vram') return f.vramCards.length > 0
+      if (id === 'cpu') return s.cpu_busy != null || s.cpu_temp_c != null
       return s.ram_used != null && !!s.ram_total
     }
     return statusItems.list.filter((i) => i.on && available(i.id)).map((i) => i.id)
@@ -260,6 +272,21 @@ State: {m.state}">
       VRAM
       <UsageBar segments={f.vramCards.map((g) => ({ used: g.vram_used ?? 0, total: g.vram_total! }))} color="#b69cff" />
       <span><b class="num font-semibold text-text">{gb(f.vramUsed)}</b> / {gb(f.vramTotal)} GB</span>
+    </span>
+  {:else if id === 'cpu' && s}
+    <!-- The numbers keep the width of two digits, so the items after them stay still. -->
+    <span class="flex items-center gap-1.5 text-muted" title={cpuTooltip(s)}>
+      CPU
+      {#if s.cpu_busy != null}
+        <UsageBar segments={[{ used: s.cpu_busy, total: 100 }]} color="#7aa7ff" />
+        <span><b class="num inline-block min-w-[2ch] text-right font-semibold text-text">{Math.round(s.cpu_busy)}</b>%</span>
+      {/if}
+      {#if s.cpu_temp_c != null}
+        <!-- Amber and red where the Dashboard's CPU temperature gauge has them by default. -->
+        <span
+          ><b class="num font-semibold {s.cpu_temp_c >= 100 ? 'text-err' : s.cpu_temp_c >= 90 ? 'text-warn' : 'text-text'}">{Math.round(s.cpu_temp_c)}</b> °C</span
+        >
+      {/if}
     </span>
   {:else if id === 'ram' && s && f}
     <span class="flex items-center gap-1.5 text-muted" title="RAM in use. Available RAM includes reclaimable cache.">
