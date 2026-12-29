@@ -53,7 +53,7 @@
     // The same filters the page reads from the URL. A time range changes the
     // list's start time by the moment the page asks, so it isn't prefetched.
     const p = new URLSearchParams(location.search)
-    if (!p.get('range')) prefetchRequests({ q: p.get('q') ?? '', model: p.get('model') ?? '', state: p.get('state') ?? '', issue: p.get('issue') ?? '' })
+    if (!p.get('range')) prefetchRequests({ q: p.get('q') ?? '', model: p.get('model') ?? '', state: p.get('state') ?? '', issue: p.get('issue') ?? '', hidden: privacy.own === null ? 'auto' : privacy.own ? undefined : '0' })
   }
 
   const ordered = $derived(navOrder.list.map((id) => pages.find((p) => p.path === id)!))
@@ -94,6 +94,7 @@
 
   onMount(() => {
     privacy.load()
+    const stopWatchingTabs = privacy.watchTabs()
     live.connect()
     const removeTooltip = installTooltip()
     const pop = () => ((page = current()), (route = modelRoute()))
@@ -113,6 +114,7 @@
       removeEventListener('popstate', pop)
       removeEventListener('click', click)
       removeTooltip()
+      stopWatchingTabs()
     }
   })
 </script>

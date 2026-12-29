@@ -271,6 +271,20 @@ func TestLiveFeedListAndDetail(t *testing.T) {
 		t.Errorf("privacy after set: %+v", st2.Privacy)
 	}
 
+	// A browser can choose for itself whether hidden models show. The saved
+	// setting is still given, and still decides without a choice.
+	mark, _ := http.NewRequest("PUT", srv.URL+"/notus/api/models/qwen/mark", strings.NewReader(`{"shape":"star"}`))
+	if resp, err := http.DefaultClient.Do(mark); err != nil || resp.StatusCode != 204 {
+		t.Fatalf("put mark: %v %v", resp, err)
+	}
+	for query, want := range map[string]bool{"": true, "?show_hidden=1": true, "?show_hidden=0": false} {
+		var s api.Status
+		getJSON(t, srv.URL+"/notus/api/status"+query, &s)
+		if _, ok := s.ModelMarks["qwen"]; ok != want || !s.Privacy.ShowHidden {
+			t.Errorf("status%s: shapes %v, saved setting %v", query, s.ModelMarks, s.Privacy.ShowHidden)
+		}
+	}
+
 	// The list leaves out hidden models only when asked to. With "auto", the
 	// "show hidden models" switch decides, and it is on.
 	for query, want := range map[string]int{"": 1, "?hidden=auto": 1, "?hidden=0": 0} {

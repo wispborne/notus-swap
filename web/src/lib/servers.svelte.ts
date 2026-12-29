@@ -9,7 +9,7 @@ import { modelId } from './modelIds.svelte'
 import { modelLabel, modelShow, modelTitle, requestedLabel } from './modelNames.svelte'
 import { setPeerLookup } from './peerModels'
 import { serverIconNames, serverIcons, type ServerIconName } from './serverIcons'
-import { privacy } from './privacy.svelte'
+import { privacy, statusPath } from './privacy.svelte'
 import type { RunningModel, Status } from './status.svelte'
 
 export interface Server {
@@ -195,7 +195,7 @@ export class RemoteStatus {
     const s = servers.get(this.server)
     if (s && !reachable(s)) return
     try {
-      const res = await fetch(api(this.server, '/notus/api/status'))
+      const res = await fetch(api(this.server, statusPath()))
       if (res.ok) this.current = await res.json()
     } catch {
       // Unreachable: keep the last answer. The server's state says it is off.

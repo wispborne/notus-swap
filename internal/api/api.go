@@ -87,7 +87,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	r := &router{mux: mux}
 	r.handle("GET /notus/api/{$}", "This list of endpoints.", a.index)
 	r.handle("GET /notus/api/health", "Whether notus-swap is up, its version, and any restart waiting.", a.health)
-	r.handle("GET /notus/api/status", "Now: llama-swap's state and models, GPUs, CPU and system watts, RAM, requests in flight.", a.status)
+	r.handle("GET /notus/api/status", "Now: llama-swap's state and models, GPUs, CPU and system watts, RAM, requests in flight. Query: show_hidden (1 or 0, whether to include hidden models' colours, shapes and counts).", a.status)
 	r.handle("GET /notus/api/requests", "Request history without bodies, newest first. Query: limit, before (ID, for paging), since and until (unix ms), model, state, q (search), issue, hidden (0 leaves out hidden models).", a.list)
 	r.handle("GET /notus/api/requests/{id}", "One request with its request and response bodies and the parsed output. Live output while in flight.", a.get)
 	r.handle("POST /notus/api/requests/{id}/cancel", "Cancel a request in flight.", a.cancel)

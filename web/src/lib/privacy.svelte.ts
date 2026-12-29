@@ -5,13 +5,31 @@
 // could appear. They take a model ID or an alias: hiding a model hides its
 // aliases too. The settings arrive with every status poll, so a change made
 // on one device reaches every open page within 2 seconds.
+//
+// Which models are hidden is kept on the server. Whether they show is too, for
+// every browser, unless this browser is set to keep its own choice.
 import type { DashboardData } from './dashboard/data'
 import { modelAliases, modelId } from './modelIds.svelte'
 import { peerModel } from './peerModels'
 
+const ownKey = 'show_hidden'
+
+function savedOwn(): boolean | null {
+  try {
+    const v = localStorage.getItem(ownKey)
+    return v == null ? null : v === 'true'
+  } catch {
+    return null
+  }
+}
+
 class Privacy {
   hidden = $state<string[]>([])
-  showHidden = $state(false)
+  /** This browser's own choice, or null when it follows the server's. */
+  own = $state(savedOwn())
+  private saved = $state(false)
+  /** Whether hidden models show in this browser. */
+  showHidden = $derived(this.own ?? this.saved)
   /** False until the settings have been read once; pages wait for it. */
   ready = $state(false)
   private hiddenSet = $derived(new Set(this.hidden))
@@ -56,7 +74,7 @@ class Privacy {
 
   apply(p: { hidden_models: string[]; show_hidden: boolean }) {
     if (JSON.stringify(p.hidden_models) !== JSON.stringify(this.hidden)) this.hidden = p.hidden_models
-    this.showHidden = p.show_hidden
+    this.saved = p.show_hidden
     this.ready = true
   }
 
@@ -67,8 +85,29 @@ class Privacy {
   }
 
   async setShowHidden(show: boolean) {
-    this.showHidden = show
+    if (this.own !== null) return this.setOwn(show)
+    this.saved = show
     await put('show_hidden', show)
+  }
+
+  /** Keeps this browser's own choice, or follows the server's again with null. */
+  setOwn(show: boolean | null) {
+    this.own = show
+    try {
+      if (show === null) localStorage.removeItem(ownKey)
+      else localStorage.setItem(ownKey, String(show))
+    } catch {
+      // Not saved; it still applies until the page reloads.
+    }
+  }
+
+  /** Follows a change made in another tab of this browser. */
+  watchTabs() {
+    const changed = (e: StorageEvent) => {
+      if (e.key === ownKey || e.key === null) this.own = savedOwn()
+    }
+    addEventListener('storage', changed)
+    return () => removeEventListener('storage', changed)
   }
 
   /** The Dashboard's data without hidden models' requests and events. */
@@ -87,3 +126,10 @@ function put(key: string, value: unknown) {
 }
 
 export const privacy = new Privacy()
+
+/**
+ * The status poll's path. It says whether this browser shows hidden models,
+ * once known, because the server leaves out their colours and shapes otherwise.
+ */
+export const statusPath = () =>
+  privacy.ready || privacy.own !== null ? `/notus/api/status?show_hidden=${privacy.showHidden ? 1 : 0}` : '/notus/api/status'

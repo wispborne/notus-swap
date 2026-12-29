@@ -65,7 +65,7 @@ type Status struct {
 	Servers []peers.Server `json:"servers"`
 }
 
-// status: GET /notus/api/status. It answers from values the background
+// status: GET /notus/api/status?show_hidden=1. It answers from values the background
 // monitors keep, so polling it is cheap.
 func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	snap := a.Metrics.Latest()
@@ -87,9 +87,15 @@ func (a *API) status(w http.ResponseWriter, r *http.Request) {
 	for i, m := range s.LlamaSwap.Known {
 		known[i] = m.Model
 	}
-	s.InFlightByModel = a.inFlightByModel(s.Privacy)
-	s.ModelColors = a.statusColors(r.Context(), known, s.Privacy)
-	s.ModelMarks = a.statusMarks(r.Context(), s.Privacy)
+	// A browser can show or hide hidden models on its own. It says which with
+	// show_hidden=1 or 0. Privacy still gives the setting saved here.
+	view := s.Privacy
+	if v := r.URL.Query().Get("show_hidden"); v != "" {
+		view.ShowHidden = v == "1"
+	}
+	s.InFlightByModel = a.inFlightByModel(view)
+	s.ModelColors = a.statusColors(r.Context(), known, view)
+	s.ModelMarks = a.statusMarks(r.Context(), view)
 	if a.Peers != nil {
 		s.Servers = a.Peers.List()
 	}

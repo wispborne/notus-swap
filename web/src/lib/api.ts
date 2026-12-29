@@ -244,10 +244,11 @@ let early: { url: string; at: number; list: Promise<RequestList> } | null = null
 
 /**
  * Starts loading the Requests page's first list while the privacy settings
- * are still loading. So the server decides whether hidden models are left out.
+ * are still loading. With `hidden: 'auto'`, the server decides whether hidden
+ * models are left out.
  */
 export function prefetchRequests(f: ListFilter, limit?: number) {
-  const url = listURL({ ...f, hidden: 'auto' }, undefined, limit)
+  const url = listURL(f, undefined, limit)
   const list = getJSON<RequestList>(url)
   list.catch(() => {}) // the page sees the error when it takes this
   early = { url, at: Date.now(), list }
@@ -258,7 +259,7 @@ export function listRequests(f: ListFilter, before?: number, limit = 100, server
   const url = listURL(f, before, limit, server)
   const e = early
   early = null
-  if (e?.url === listURL({ ...f, hidden: 'auto' }, before, limit, server) && Date.now() - e.at <= 10_000) return e.list
+  if ((e?.url === url || e?.url === listURL({ ...f, hidden: 'auto' }, before, limit, server)) && Date.now() - e.at <= 10_000) return e.list
   return getJSON<RequestList>(url)
 }
 

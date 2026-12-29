@@ -292,6 +292,7 @@ notus-swap is a **separate layer**, not a fork. This is decided.
 
 - **Hidden models** (for taking screenshots without revealing some models):
   - The Settings page lists models with a hide switch for each, plus one "Show hidden models" toggle. Both are server-side settings (`hidden_models`, `show_hidden`).
+  - The toggle applies to every browser or to this browser, picked next to it. "This browser" keeps the choice in `localStorage` (`show_hidden`, `privacy.own`), and the server's setting then doesn't matter there. `privacy.showHidden` is the one to read; it covers both. The status poll tells each server this browser's choice (`show_hidden=1` or `0`, `statusPath`), because the server leaves out hidden models' colours, shapes and counts otherwise. The MCP server and calls without that choice go by the server's setting.
   - Hidden models are still captured and measured like any other model.
   - Hiding a model hides its aliases too, including in log lines.
   - While the toggle is off, no hidden model name appears anywhere in the UI: status bar, Requests (rows, filters, live feed), and Dashboard (lanes, tables, charts, swaps, readouts).
@@ -348,7 +349,7 @@ notus-swap is a **separate layer**, not a fork. This is decided.
     - A note needed to use the feature, or one that changes a choice: `lib/InfoTip.svelte`, an "i" icon after the heading with the note as its tooltip. Example: "Models switch to a new build the next time they load. Weekly releases are tested more than nightly builds."
     - A note about one control: that control's `title`. A disabled button's `title` says why it is disabled.
     - Help for a failure: shown with the error, only for that failure. The firewall hint on Servers shows only when nothing answers at the address (a 502).
-  - What gets cut: whether a setting is saved per browser or per server (unless it changes what other people see: "Show hidden models" says "For every browser", because it shows hidden names on every screen), reassurance that failures fix themselves, anything the heading or the list already shows, how it works inside (folders, file names, check intervals), and credits.
+  - What gets cut: whether a setting is saved per browser or per server (unless it changes what other people see: "Show hidden models" has the choice "Every browser" or "This browser", because it can show hidden names on every screen), reassurance that failures fix themselves, anything the heading or the list already shows, how it works inside (folders, file names, check intervals), and credits.
   - Every line left is plain English, one idea per sentence.
 - Dark themes only. The default is the "Sigma" theme from TriOS:
   - primary `#40D7A3`

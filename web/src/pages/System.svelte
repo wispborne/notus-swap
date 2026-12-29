@@ -180,21 +180,34 @@
         text={"Click a model's icon to change its colour and shape.\n\nHiding only changes what these pages show. Requests to hidden models are still recorded, and llama-swap's own page at /ui still shows their names."}
       /></h2>
 
-    <label class="mt-3 flex cursor-pointer items-center gap-3 rounded-md border border-line bg-panel2 px-3 py-2">
-      <button
-        role="switch"
-        aria-checked={privacy.showHidden}
-        aria-label="Show hidden models"
-        class="relative h-5 w-9 flex-none rounded-full transition-colors {privacy.showHidden ? 'bg-primary' : 'bg-line'}"
-        onclick={() => privacy.setShowHidden(!privacy.showHidden)}
-      >
-        <span class="absolute top-0.5 left-0.5 size-4 rounded-full bg-text transition-transform {privacy.showHidden ? 'translate-x-4' : ''}"></span>
-      </button>
-      <span>
+    <div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-line bg-panel2 px-3 py-2">
+      <label class="flex flex-1 cursor-pointer items-center gap-3 whitespace-nowrap">
+        <button
+          role="switch"
+          aria-checked={privacy.showHidden}
+          aria-label="Show hidden models"
+          class="relative h-5 w-9 flex-none rounded-full transition-colors {privacy.showHidden ? 'bg-primary' : 'bg-line'}"
+          onclick={() => privacy.setShowHidden(!privacy.showHidden)}
+        >
+          <span class="absolute top-0.5 left-0.5 size-4 rounded-full bg-text transition-transform {privacy.showHidden ? 'translate-x-4' : ''}"></span>
+        </button>
         <b class="font-semibold">Show hidden models</b>
-        <span class="block text-xs text-muted">For every browser</span>
-      </span>
-    </label>
+      </label>
+      <div class="flex gap-1.5" role="radiogroup" aria-label="Where Show hidden models applies">
+        {#each [[false, 'Every browser', 'Browsers set to "This browser" keep their own choice.'], [true, 'This browser', undefined]] as const as [own, text, title] (text)}
+          {@const on = (privacy.own !== null) === own}
+          <button
+            role="radio"
+            aria-checked={on}
+            {title}
+            class="rounded-md border bg-panel px-2.5 py-0.5 text-[12.5px] {on ? 'border-primary text-text' : 'border-line text-muted hover:border-dim hover:text-text'}"
+            onclick={() => !on && privacy.setOwn(own ? privacy.showHidden : null)}
+          >
+            {text}
+          </button>
+        {/each}
+      </div>
+    </div>
 
     {#if servers.many}
       {#each servers.list as sv (sv.id)}

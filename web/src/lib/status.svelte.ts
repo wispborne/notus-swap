@@ -1,6 +1,6 @@
 import { appTitle } from './appTitle.svelte'
 import { pollVisible } from './poll'
-import { privacy } from './privacy.svelte'
+import { privacy, statusPath } from './privacy.svelte'
 import { setModelColors, setModelMarks, type Mark } from './modelColors.svelte'
 import { setModelAliases } from './modelIds.svelte'
 import { servers, type Server } from './servers.svelte'
@@ -90,7 +90,7 @@ class StatusPoller {
       if (waiting) return
       waiting = true
       try {
-        const res = await fetch('/notus/api/status')
+        const res = await fetch(statusPath())
         if (!res.ok) throw new Error(String(res.status))
         const next: Status = await res.json()
         privacy.apply(next.privacy)
