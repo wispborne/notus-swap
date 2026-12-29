@@ -1006,10 +1006,10 @@
   if (firstView === 'default' && stored('requests_view') == null) pickView('default')
 
   // ---- Side panel ----
-  // On a wide screen, a panel right of the table can show a request in place
-  // of expanding its row: the one clicked (Selected), or the newest one in
-  // flight (Live). Whether it is open, its mode and its width are saved per
-  // browser.
+  // A panel can show a request in place of expanding its row: the one clicked
+  // (Selected), or the newest one in flight (Live). It is right of the table
+  // on a wide page, and under it on a narrow one. Whether it is open, its mode
+  // and its size are saved per browser.
   type PanelMode = 'selected' | 'live'
   function stored(key: string) {
     try {
@@ -1029,6 +1029,11 @@
   let panelMode = $state<PanelMode>(stored('requests_panel_mode') === 'live' ? 'live' : 'selected')
   const minPanel = 320
   let panelWidth = $state(Math.max(minPanel, Number(stored('requests_panel_width')) || 560))
+  // Under the table, its share of the height the two have together.
+  const clampShare = (v: number) => Math.min(0.8, Math.max(0.25, v))
+  let panelShare = $state(clampShare(Number(stored('requests_panel_share')) || 0.5))
+  let toolbarHeight = $state(0)
+  let split = $state<HTMLElement>()
   const wideQuery = matchMedia('(min-width: 1024px)')
   let wide = $state(wideQuery.matches)
   $effect(() => {
@@ -1036,7 +1041,7 @@
     wideQuery.addEventListener('change', changed)
     return () => wideQuery.removeEventListener('change', changed)
   })
-  const usePanel = $derived(panelOn && wide)
+  const stacked = $derived(panelOn && !wide)
   function togglePanel() {
     panelOn = !panelOn
     store('requests_panel', String(panelOn))
@@ -1051,19 +1056,19 @@
   // it jump. With nothing in flight, it keeps the last one.
   let followed = $state<string | null>(null)
   $effect(() => {
-    if (!usePanel || panelMode !== 'live') return
+    if (!panelOn || panelMode !== 'live') return
     const cur = followed ? shown.find((r) => rk(r) === followed) : undefined
     if (cur?.state === 'in_flight') return
     const next = shown.find((r) => r.state === 'in_flight')
     if (next) followed = rk(next)
   })
-  const panelKey = $derived(usePanel ? (panelMode === 'live' ? followed : open) : null)
+  const panelKey = $derived(panelOn ? (panelMode === 'live' ? followed : open) : null)
   const panelRow = $derived(panelKey ? (shown.find((r) => rk(r) === panelKey) ?? rows.find((r) => rk(r) === panelKey)) : undefined)
   // The row the panel or the expanded row shows.
-  const current = $derived(usePanel ? panelKey : open)
+  const current = $derived(panelOn ? panelKey : open)
 
   function rowClick(r: Summary) {
-    if (!usePanel) {
+    if (!panelOn) {
       open = open === rk(r) ? null : rk(r)
       return
     }
@@ -1071,20 +1076,31 @@
     if (panelMode === 'live') setPanelMode('selected')
   }
 
-  // Dragging the panel's left edge sets its width.
+  // Dragging the panel's left edge sets its width. Under the table, dragging
+  // its top edge sets its height.
   function resizeStart(e: PointerEvent) {
     const handle = e.currentTarget as HTMLElement
     const x0 = e.clientX
     const w0 = panelWidth
+    const y0 = e.clientY
+    const share0 = panelShare
+    const beside = wide
+    const height = split?.clientHeight || 1
     handle.setPointerCapture(e.pointerId)
-    const move = (ev: PointerEvent) => (panelWidth = Math.round(Math.min(innerWidth * 0.7, Math.max(minPanel, w0 + x0 - ev.clientX))))
+    const move = (ev: PointerEvent) => {
+      if (beside) panelWidth = Math.round(Math.min(innerWidth * 0.7, Math.max(minPanel, w0 + x0 - ev.clientX)))
+      else panelShare = clampShare(share0 + (y0 - ev.clientY) / height)
+    }
     const up = () => {
       handle.removeEventListener('pointermove', move)
       handle.removeEventListener('pointerup', up)
-      store('requests_panel_width', String(panelWidth))
+      handle.removeEventListener('pointercancel', up)
+      if (beside) store('requests_panel_width', String(panelWidth))
+      else store('requests_panel_share', panelShare.toFixed(3))
     }
     handle.addEventListener('pointermove', move)
     handle.addEventListener('pointerup', up)
+    handle.addEventListener('pointercancel', up)
   }
 
   // While the request in the panel streams, the end of its answer stays in
@@ -1094,6 +1110,7 @@
   let panelContent = $state<HTMLElement>()
   let stick = true
   let ours = false
+  let scrolledSize = ''
   const responseEnd = () => panelBody?.querySelector('[data-response-end]')
   function panelScroll() {
     if (ours) {
@@ -1102,6 +1119,12 @@
     }
     const end = responseEnd()
     if (!end || !panelBody) return
+    // The browser also scrolls when the panel changes size. That isn't the user.
+    const size = `${panelBody.clientWidth}x${panelBody.clientHeight}`
+    if (size !== scrolledSize) {
+      scrolledSize = size
+      return
+    }
     const box = panelBody.getBoundingClientRect()
     const at = end.getBoundingClientRect().bottom
     stick = at >= box.top && at <= box.bottom + 24
@@ -1112,7 +1135,8 @@
     if (panelBody) panelBody.scrollTop = 0
   })
   $effect(() => {
-    if (!panelContent || panelRow?.state !== 'in_flight') return
+    if (!panelContent || !panelBody || panelRow?.state !== 'in_flight') return
+    scrolledSize = `${panelBody.clientWidth}x${panelBody.clientHeight}`
     const ro = new ResizeObserver(() => {
       const end = responseEnd()
       if (!stick || !end || !panelBody) return
@@ -1123,6 +1147,7 @@
       }
     })
     ro.observe(panelContent)
+    ro.observe(panelBody)
     return () => ro.disconnect()
   })
 
@@ -1391,7 +1416,7 @@
 
 <!-- Each filter is as wide as the value it shows, not its longest choice, and
      stands out while it filters. -->
-<div class="mb-3 flex flex-wrap items-center gap-2">
+<div class="mb-3 flex flex-wrap items-center gap-2" bind:offsetHeight={toolbarHeight}>
   <h1 class="mr-1 text-[17px] font-semibold">Requests</h1>
   <input
     class="w-48 rounded-md border bg-panel2 px-2 py-1 outline-none focus:border-primary {q.trim() ? 'border-primary/60' : 'border-line'}"
@@ -1433,20 +1458,18 @@
       <button role="radio" aria-checked={viewName === v} class="px-2.5 py-1 {viewName === v ? 'bg-panel2 text-text' : 'text-muted hover:text-text'}" {title} onclick={() => pickView(v)}>{label}</button>
     {/each}
   </div>
-  {#if wide}
-    <button
-      class="rounded-md border px-2 py-1 {panelOn ? 'border-primary/60 bg-panel2 text-text' : 'border-line bg-panel2 text-muted hover:text-text'}"
-      title={panelOn ? 'Hide the side panel' : 'Show a request in a panel beside the table: the one clicked, or the newest one streaming'}
-      aria-label="Side panel"
-      aria-pressed={panelOn}
-      onclick={togglePanel}
+  <button
+    class="rounded-md border px-2 py-1 {panelOn ? 'border-primary/60 bg-panel2 text-text' : 'border-line bg-panel2 text-muted hover:text-text'}"
+    title={panelOn ? 'Hide the panel' : `Show a request in a panel ${wide ? 'beside' : 'below'} the table: the one clicked, or the newest one streaming`}
+    aria-label="Request panel"
+    aria-pressed={panelOn}
+    onclick={togglePanel}
+  >
+    <!-- A window with its right or bottom part filled, on a 15-pixel grid. -->
+    <svg viewBox="0 0 15 15" class="block size-[15px]" fill="currentColor" fill-rule="evenodd" shape-rendering="crispEdges" aria-hidden="true"
+      ><path d={wide ? 'M1 2h13v11H1zM2 3v9h7V3z' : 'M1 2h13v11H1zM2 3v5h11V3z'} /></svg
     >
-      <!-- A window with its right part filled, on a 15-pixel grid. -->
-      <svg viewBox="0 0 15 15" class="block size-[15px]" fill="currentColor" fill-rule="evenodd" shape-rendering="crispEdges" aria-hidden="true"
-        ><path d="M1 2h13v11H1zM2 3v9h7V3z" /></svg
-      >
-    </button>
-  {/if}
+  </button>
   <details bind:this={picker} class="relative">
     <summary class="cursor-pointer list-none rounded-md border border-line bg-panel2 px-2.5 py-1 text-muted hover:text-text">Columns</summary>
     <div class="absolute right-0 z-20 mt-1 w-44 rounded-md border border-line bg-panel2 p-1.5 shadow-lg">
@@ -1547,9 +1570,16 @@
 <!-- The table scrolls inside its box so the header can stay pinned. A box that
      scrolls sideways can't also let the header stick to the page. The height
      leaves room for the status bar (--bar-h) and the page's bottom padding (4rem),
-     so the whole box fits on screen. -->
-<div class="flex items-start gap-2" style:--cell-px={cellPx}>
-<div class="max-h-[calc(100dvh_-_var(--bar-h)_-_4.5rem)] min-w-0 flex-1 overflow-auto rounded-lg border border-line bg-panel">
+     so the whole box fits on screen. With the panel under it, the two share the
+     height left below the filters (5.625rem is the page's padding and the gap
+     under the filters), so both are in view without scrolling. -->
+<div
+  bind:this={split}
+  class="flex {stacked ? 'flex-col gap-[10px]' : 'items-start gap-2'}"
+  style:--cell-px={cellPx}
+  style:height={stacked ? `max(420px, calc(100dvh - var(--bar-h) - 5.625rem - ${toolbarHeight}px))` : undefined}
+>
+<div class="{stacked ? 'min-h-0' : 'max-h-[calc(100dvh_-_var(--bar-h)_-_4.5rem)]'} min-w-0 flex-1 overflow-auto rounded-lg border border-line bg-panel">
   <table class="w-full border-collapse">
     <colgroup>
       {#each visibleCols as c}<col class={edges.has(c.key) ? 'border-l border-line-soft' : ''} />{/each}
@@ -1590,7 +1620,7 @@
         >
           {#each visibleCols as c}{@render cell(c.key, r, flight)}{/each}
         </tr>
-        {#if !usePanel && open === rk(r)}
+        {#if !panelOn && open === rk(r)}
           <tr><td colspan={visibleCols.length} class="border-b border-line-soft bg-[#252930] px-3.5 py-3"><RequestDetail row={r} usualExperts={heat.median('experts', r)} onopen={(id) => (open = rk({ server: r.server, id }))} /></td></tr>
         {/if}
         {@const change = changes.get(rk(r))}
@@ -1608,20 +1638,24 @@
     </div>
   {/if}
 </div>
-{#if usePanel}
+{#if panelOn}
   <aside
-    class="relative flex h-[calc(100dvh_-_var(--bar-h)_-_4.5rem)] flex-none flex-col rounded-lg border border-line bg-panel"
-    style:width="{panelWidth}px"
+    class="relative flex flex-none flex-col rounded-lg border border-line bg-panel {stacked ? '' : 'h-[calc(100dvh_-_var(--bar-h)_-_4.5rem)]'}"
+    style:width={stacked ? undefined : `${panelWidth}px`}
+    style:height={stacked ? `${panelShare * 100}%` : undefined}
     aria-label="Request panel"
   >
-    <!-- Dragging the left edge sets the width. -->
+    <!-- Dragging the edge next to the table sets the size. Under the table it
+         has a visible grip, because a touch screen has no hover. -->
     <div
       role="separator"
-      aria-orientation="vertical"
-      class="absolute inset-y-0 -left-[6px] z-10 w-[8px] cursor-col-resize hover:bg-primary/20"
+      aria-orientation={stacked ? 'horizontal' : 'vertical'}
+      class="absolute z-10 touch-none hover:bg-primary/20 {stacked ? 'inset-x-0 -top-[11px] flex h-[14px] cursor-row-resize justify-center' : 'inset-y-0 -left-[6px] w-[8px] cursor-col-resize'}"
       title="Drag to resize"
       onpointerdown={resizeStart}
-    ></div>
+    >
+      {#if stacked}<span class="mt-[4px] h-[2px] w-[32px] rounded-full bg-dim"></span>{/if}
+    </div>
     <div class="flex items-center gap-2 border-b border-line px-2.5 py-1.5">
       <div class="inline-flex overflow-hidden rounded-md border border-line text-xs">
         {#each [['selected', 'Selected', 'The request last clicked in the table'], ['live', 'Live', 'The newest request in flight. It stays on one request until that one finishes.']] as const as [m, label, title]}
@@ -1630,7 +1664,7 @@
       </div>
       {#if panelMode === 'live' && panelRow && panelRow.state !== 'in_flight'}<span class="text-xs text-dim">Finished. The next request shows here when it starts.</span>{/if}
       <span class="flex-1"></span>
-      <button class="flex size-6 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-text" title="Hide the side panel" aria-label="Hide the side panel" onclick={togglePanel}>
+      <button class="flex size-6 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-text" title="Hide the panel" aria-label="Hide the panel" onclick={togglePanel}>
         <svg viewBox="0 0 10 10" class="block size-[10px]" fill="currentColor" aria-hidden="true"><path d="M1.4 0 5 3.6 8.6 0 10 1.4 6.4 5 10 8.6 8.6 10 5 6.4 1.4 10 0 8.6 3.6 5 0 1.4z" /></svg>
       </button>
     </div>
