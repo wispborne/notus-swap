@@ -1,3 +1,4 @@
+import { untrack } from 'svelte'
 import { appTitle } from '../appTitle.svelte'
 import { pollVisible } from '../poll'
 import { reachable, serverName, servers, type Server } from '../servers.svelte'
@@ -13,7 +14,8 @@ const LIMIT_MS = 60_000
  * calls `draw` with every server's data merged into one.
  *
  * Nothing waits for a slow server. This server's data is drawn first, and
- * each other server's is added when it arrives. Later refreshes draw a slow
+ * each other server's is added when it arrives. Until then it is listed as
+ * loading, so widgets can keep a place for it. Later refreshes draw a slow
  * server's last data until its new data arrives. A server is never asked
  * again while it is still answering, so one that takes longer than `every`
  * still gets its data drawn. A server that fails is left out.
@@ -30,7 +32,8 @@ export function watchDashboard(
   fail: (error: unknown) => void,
 ): () => void {
   let home: DashboardData | undefined
-  const peers = new Map<string, PeerData>() // each server's last data
+  const peers = new Map<string, DashboardData>() // each server's last data
+  const failed = new Set<string>() // servers whose last answer was an error
   const asking = new Map<string, { stop: AbortController; done: Promise<void> }>()
   let refreshing = false
   let waiting = false // the refresh draws soon, so an answer needn't
@@ -38,18 +41,27 @@ export function watchDashboard(
 
   function show() {
     if (!home || ended) return
-    const { bucket_s } = home
-    // In "All", the buckets grow now and then. Older data with another size can't be added up.
-    draw(mergeDashboards(home, appTitle.text, [...peers.values()].filter((p) => p.data.bucket_s === bucket_s)))
+    const others: PeerData[] = []
+    for (const s of servers.list) {
+      let data = peers.get(s.id) ?? null
+      // In "All", the buckets grow now and then. Older data with another size can't be added up.
+      if (data?.bucket_s !== home.bucket_s) data = null
+      // A server that failed gets no place while it is asked again, or the place would come and go.
+      if (data || (asking.has(s.id) && !failed.has(s.id))) others.push({ server: s.id, name: serverName(s), data })
+    }
+    draw(mergeDashboards(home, appTitle.text, others))
     shown = true
   }
 
   async function ask(s: Server, from: number, to: number, stop: AbortController) {
     const limit = setTimeout(() => stop.abort(), LIMIT_MS)
     try {
-      peers.set(s.id, { server: s.id, name: serverName(s), data: await fetchPeerDashboard(s.id, from, to, stop.signal) })
+      peers.set(s.id, await fetchPeerDashboard(s.id, from, to, stop.signal))
+      failed.delete(s.id)
     } catch {
-      if (!peers.delete(s.id)) return // it wasn't shown, so nothing changed
+      peers.delete(s.id)
+      if (failed.has(s.id)) return // it wasn't shown, so nothing changed
+      failed.add(s.id)
     } finally {
       clearTimeout(limit)
       asking.delete(s.id)
@@ -61,7 +73,10 @@ export function watchDashboard(
     if (refreshing) return
     refreshing = true
     try {
+      // The page can open before the Servers list has arrived.
+      const listed = untrack(() => servers.load())
       home = await fetchDashboard(range, AbortSignal.timeout(LIMIT_MS))
+      await listed
       if (ended) return
       const others = servers.many ? servers.list.filter((s) => !s.self && reachable(s)) : []
       for (const id of peers.keys()) if (!others.some((s) => s.id === id)) peers.delete(id)

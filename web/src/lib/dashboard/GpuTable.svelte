@@ -1,6 +1,6 @@
 <script lang="ts">
   import { C } from './charts'
-  import { align, filled, latest, type DashboardData, type Field } from './data'
+  import { align, filled, hostsOf, latest, type DashboardData, type Field } from './data'
   import { zoom } from './zoom.svelte'
 
   // One row per GPU: its latest utilisation, VRAM, power, temperature and fan
@@ -21,6 +21,14 @@
       const total = latest(a.values(c.source, 'vram_total'))
       return { card: c, ...r, vramTotal: total }
     }),
+  )
+
+  // One group of rows per server, in the servers' order, with a place for one that is still loading.
+  const groups = $derived(
+    hostsOf(data).map((h) => ({
+      host: h,
+      rows: rows.filter((r) => (data.hosts ? r.card.source.slice(0, r.card.source.indexOf('/') + 1) === h.prefix : true)),
+    })),
   )
 
   // The window the other charts show, so these follow the zoom.
@@ -77,37 +85,46 @@
   >
     <div></div>
     {#each cols as c}<div class="truncate pb-1 text-muted" title={c.tip}>{c.title}</div>{/each}
-    {#each rows as r (r.card.source)}
-      {@const [main, sub] = byName && r.card.name ? [r.card.name, r.card.card] : [r.card.card, r.card.name ?? '']}
-      <div class="min-w-0 border-t border-line py-1">
-        <div class="truncate font-semibold text-text" title={r.card.name}>{main}</div>
-        <div class="truncate text-dim" title={r.card.name}>{sub}{r.card.integrated ? ' (built-in)' : ''}</div>
-      </div>
-      {#each cols as c (c.key)}
-        <div class="min-w-0 border-t border-line py-1">
-          {#if c.key === 'busy'}
-            <div class="num"><span class="font-semibold text-text">{r0(now(r.busy))}</span></div>
-            {@render spark(r.busy, 100, c.color)}
-          {:else if c.key === 'vram'}
-            <div class="num">
-              <span class="font-semibold text-text">{now(r.vram) == null ? '–' : (now(r.vram)! / GB).toFixed(1)}</span>{#if r.vramTotal}<span class="text-muted"> / {Math.round(r.vramTotal / GB)} GB</span>{/if}
-            </div>
-            {@render spark(r.vram, r.vramTotal || Math.max(1, ...r.vram.map((v) => v ?? 0)), c.color)}
-          {:else if c.key === 'watts'}
-            <div class="num"><span class="font-semibold text-text">{r0(now(r.watts))}</span></div>
-            {@render spark(r.watts, Math.max(1, ...r.watts.map((v) => v ?? 0)), c.color)}
-          {:else if c.key === 'temp'}
-            <div class="num">
-              <span class="font-semibold text-text">{r0(now(r.temp))}</span>{#if now(r.memTemp) != null}<span class="text-muted"> / {r0(now(r.memTemp))}</span>{/if}
-            </div>
-            {@render spark(r.temp, 110, c.color, r.memTemp.some((v) => v != null) ? r.memTemp : undefined)}
-          {:else if c.key === 'fan'}
-            <div class="num" title={now(r.fan) == null ? 'llama-swap reads fan speed only while a model is loaded.' : ''}>
-              <span class="font-semibold text-text">{r0(now(r.fan))}</span>
-            </div>
-            {@render spark(r.fan, 100, c.color)}
-          {/if}
+    {#each groups as g (g.host.prefix)}
+      {#if g.host.loading}
+        <!-- As tall as a card's row: a line of text and a 22 px chart. -->
+        <div class="col-span-full border-t border-line py-1">
+          <div class="truncate font-semibold text-text">{g.host.name}</div>
+          <div class="h-[22px] text-dim">Loading…</div>
         </div>
+      {/if}
+      {#each g.rows as r (r.card.source)}
+        {@const [main, sub] = byName && r.card.name ? [r.card.name, r.card.card] : [r.card.card, r.card.name ?? '']}
+        <div class="min-w-0 border-t border-line py-1">
+          <div class="truncate font-semibold text-text" title={r.card.name}>{main}</div>
+          <div class="truncate text-dim" title={r.card.name}>{sub}{r.card.integrated ? ' (built-in)' : ''}</div>
+        </div>
+        {#each cols as c (c.key)}
+          <div class="min-w-0 border-t border-line py-1">
+            {#if c.key === 'busy'}
+              <div class="num"><span class="font-semibold text-text">{r0(now(r.busy))}</span></div>
+              {@render spark(r.busy, 100, c.color)}
+            {:else if c.key === 'vram'}
+              <div class="num">
+                <span class="font-semibold text-text">{now(r.vram) == null ? '–' : (now(r.vram)! / GB).toFixed(1)}</span>{#if r.vramTotal}<span class="text-muted"> / {Math.round(r.vramTotal / GB)} GB</span>{/if}
+              </div>
+              {@render spark(r.vram, r.vramTotal || Math.max(1, ...r.vram.map((v) => v ?? 0)), c.color)}
+            {:else if c.key === 'watts'}
+              <div class="num"><span class="font-semibold text-text">{r0(now(r.watts))}</span></div>
+              {@render spark(r.watts, Math.max(1, ...r.watts.map((v) => v ?? 0)), c.color)}
+            {:else if c.key === 'temp'}
+              <div class="num">
+                <span class="font-semibold text-text">{r0(now(r.temp))}</span>{#if now(r.memTemp) != null}<span class="text-muted"> / {r0(now(r.memTemp))}</span>{/if}
+              </div>
+              {@render spark(r.temp, 110, c.color, r.memTemp.some((v) => v != null) ? r.memTemp : undefined)}
+            {:else if c.key === 'fan'}
+              <div class="num" title={now(r.fan) == null ? 'llama-swap reads fan speed only while a model is loaded.' : ''}>
+                <span class="font-semibold text-text">{r0(now(r.fan))}</span>
+              </div>
+              {@render spark(r.fan, 100, c.color)}
+            {/if}
+          </div>
+        {/each}
       {/each}
     {/each}
   </div>

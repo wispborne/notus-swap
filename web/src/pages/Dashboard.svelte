@@ -807,7 +807,12 @@
             <div class="flex h-full flex-col gap-2">
               {#each hosts as h (h.prefix)}
                 <div class="min-h-0 flex-1">
-                  {#if it.id === 'cpu'}<CpuChart {data} host={h} named={!!data.hosts} {hosts} show={pick('cpu', 'show') as 'both' | 'heat' | 'lines' | 'none'} lines={shown('cpu', 'lines')} readings={shown('cpu', 'readings')} perCore={pick('cpu', 'rows') === 'core'} place={pick('cpu', 'place') as 'auto' | 'beside' | 'below'} fromZero={pick('cpu', 'zero') === 'zero'} warnAt={pick('cpu', 'warn') === 'off' ? Infinity : +pick('cpu', 'warn')} />{:else}<MemoryChart {data} host={h} named={!!data.hosts} swap={pick('mem', 'swap') as 'used' | 'always' | 'never'} cache={pick('mem', 'cache') === 'show'} />{/if}
+                  {#if h.loading}
+                    <div class="flex h-full flex-col">
+                      <div class="h-4 flex-none truncate text-[11px] font-semibold">{h.name}</div>
+                      <div class="flex flex-1 items-center justify-center text-muted">Loading…</div>
+                    </div>
+                  {:else if it.id === 'cpu'}<CpuChart {data} host={h} named={!!data.hosts} {hosts} show={pick('cpu', 'show') as 'both' | 'heat' | 'lines' | 'none'} lines={shown('cpu', 'lines')} readings={shown('cpu', 'readings')} perCore={pick('cpu', 'rows') === 'core'} place={pick('cpu', 'place') as 'auto' | 'beside' | 'below'} fromZero={pick('cpu', 'zero') === 'zero'} warnAt={pick('cpu', 'warn') === 'off' ? Infinity : +pick('cpu', 'warn')} />{:else}<MemoryChart {data} host={h} named={!!data.hosts} swap={pick('mem', 'swap') as 'used' | 'always' | 'never'} cache={pick('mem', 'cache') === 'show'} />{/if}
                 </div>
               {/each}
             </div>

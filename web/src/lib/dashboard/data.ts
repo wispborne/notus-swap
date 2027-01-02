@@ -86,6 +86,8 @@ export interface Host {
   name: string
   cores?: number[]
   problem?: string
+  /** Set while the server's first answer is awaited. Widgets keep a place for it. */
+  loading?: boolean
 }
 
 /** The servers in the data, for widgets that show one block per server. Without other servers, one with no name. */
@@ -194,11 +196,11 @@ export async function fetchPeerDashboard(server: string, from: number, to: numbe
   return res.json()
 }
 
-/** One other server's data, for mergeDashboards. */
+/** One other server's data, for mergeDashboards. No data means that it hasn't answered yet. */
 export interface PeerData {
   server: string
   name: string
-  data: DashboardData
+  data: DashboardData | null
 }
 
 /**
@@ -212,10 +214,12 @@ export interface PeerData {
  * A slow server's data can be from an earlier refresh. The part from before
  * this server's span is dropped. A total ends where the oldest data in it
  * ends, because without that server it would drop.
+ *
+ * A server that hasn't answered yet is only listed in `hosts`, as loading.
  */
-export function mergeDashboards(home: DashboardData, homeName: string, others: PeerData[]): DashboardData {
-  if (!others.length) return home
-  others = others.map((o) => (o.data.from < home.from ? { ...o, data: since(o.data, home.from) } : o))
+export function mergeDashboards(home: DashboardData, homeName: string, peers: PeerData[]): DashboardData {
+  if (!peers.length) return home
+  const others = peers.flatMap(({ server, name, data }) => (data ? [{ server, name, data: data.from < home.from ? since(data, home.from) : data }] : []))
   const totals = new Set<Point['kind']>(['gpus', 'cpu', 'system'])
   const ends = new Map<string, number>() // where each total ends, in unix ms
   const summed = new Map<string, Point>()
@@ -263,7 +267,7 @@ export function mergeDashboards(home: DashboardData, homeName: string, others: P
     energy,
     hosts: [
       { prefix: '', name: homeName, cores: home.cpu_cores, problem: home.perf_problem },
-      ...others.map((o) => ({ prefix: `${o.server}/`, name: o.name, cores: o.data.cpu_cores, problem: o.data.perf_problem })),
+      ...peers.map((o) => ({ prefix: `${o.server}/`, name: o.name, cores: o.data?.cpu_cores, problem: o.data?.perf_problem, loading: !o.data })),
     ],
   }
 }
