@@ -218,8 +218,6 @@ export class RemoteStatus {
   }
 
   visible = (m: string) => privacy.showHidden || !this.hidden.has(this.id(m))
-  /** Whether the server hides any model. */
-  hides = $derived(this.hidden.size > 0)
 
   label = (m: string) => {
     const k = this.known(m)

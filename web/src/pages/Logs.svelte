@@ -36,6 +36,9 @@
     ['upstream', 'All models'],
     ['notus', 'notus-swap'],
   ]
+  // A log that can't be shown because of hidden models is left out without
+  // saying why: only the Settings page mentions hidden models.
+  const listed = $derived(fixed.filter(([v]) => privacy.logSource(v)))
 </script>
 
 {#snippet picker(i: number)}
@@ -44,16 +47,15 @@
     class="max-w-[260px] rounded border border-line bg-panel2 px-1 text-xs leading-5 font-semibold outline-none focus:border-primary"
     aria-label="Log source"
   >
-    {#each fixed as [v, label]}
-      <option value={v}>{label}{v === 'upstream' && !privacy.logSource(v) ? ' (unavailable while models are hidden)' : ''}</option>
-    {/each}
+    {#if !privacy.logSource(sources[i])}<option value={sources[i]}>Select a log</option>{/if}
+    {#each listed as [v, label]}<option value={v}>{label}</option>{/each}
     {#if models.length}
       <optgroup label="One model">
         {#each models as m}<option value="model:{m}" title={modelTitle(m)}>{modelLabel(m)}</option>{/each}
       </optgroup>
     {/if}
-    {#if sources[i].startsWith('model:') && !models.includes(sources[i].slice(6))}
-      <option value={sources[i]}>{privacy.logSource(sources[i]) ? sources[i].slice(6) : 'Hidden model'}</option>
+    {#if sources[i].startsWith('model:') && privacy.logSource(sources[i]) && !models.includes(sources[i].slice(6))}
+      <option value={sources[i]}>{sources[i].slice(6)}</option>
     {/if}
   </select>
 {/snippet}

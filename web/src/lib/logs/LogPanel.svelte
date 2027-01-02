@@ -111,11 +111,7 @@
 
   <div class="relative min-h-0 flex-1">
     {#if !allowed}
-      <div class="p-4 text-[12.5px] text-muted">
-        {source === 'upstream'
-          ? 'Combined logs may reveal hidden models. Choose one model or enable “Show hidden models” on the Settings page.'
-          : 'This model is hidden.'}
-      </div>
+      <div class="p-4 text-[12.5px] text-muted">Select a log to view.</div>
     {:else}
       <pre
         bind:this={pre}

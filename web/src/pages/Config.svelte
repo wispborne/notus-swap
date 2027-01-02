@@ -3,10 +3,9 @@
   import { onDestroy, onMount } from 'svelte'
   import YamlEditor from '../lib/config/YamlEditor.svelte'
   import { when } from '../lib/format'
-  import { privacy } from '../lib/privacy.svelte'
   import ServerPicker from '../lib/ServerPicker.svelte'
   import ServerAsleep from '../lib/ServerAsleep.svelte'
-  import { api, pageServer, peerStatus, reachable, servers, type RemoteStatus } from '../lib/servers.svelte'
+  import { api, pageServer, reachable, servers } from '../lib/servers.svelte'
 
   interface File {
     path: string
@@ -43,7 +42,6 @@
   // The server whose config this is. '' is this server. Set once the
   // Servers list is known; choosing another server reloads the page.
   let server = $state('')
-  let remote = $state<RemoteStatus | null>(null)
 
   // ---- Unsaved edits ----
   // Keep the base hash so restored drafts still detect changes on disk.
@@ -102,7 +100,6 @@
     servers.load().then(() => {
       if (destroyed) return
       server = pageServer()
-      if (server) remote = peerStatus.of(server)
       started = true
     })
   })
@@ -117,8 +114,6 @@
     loadHeld()
     loadBackups()
   })
-  // Hidden models are those of the server whose file this is.
-  const hidesModels = $derived(remote ? remote.hides && !privacy.showHidden : privacy.hidden.length > 0 && !privacy.showHidden)
 
   // Check while typing, a moment after the last key.
   let checkTimer: ReturnType<typeof setTimeout>
@@ -341,12 +336,6 @@
     <button class={btn} disabled={!dirty} onclick={revert}>Revert</button>
     <button class="rounded-md border border-primary bg-primary px-3 py-1 font-semibold text-sunken disabled:opacity-40" disabled={!dirty} onclick={review}>Save…</button>
   </div>
-
-  {#if hidesModels}
-    <div class="mb-2 rounded-md border border-l-3 border-line border-l-warn bg-panel2 px-3 py-1.5 text-xs text-muted">
-      This page shows the config file as it is, so hidden models appear here. Avoid it in screenshots.
-    </div>
-  {/if}
 
   {#if asleep}
     <ServerAsleep server={servers.get(server)} />
