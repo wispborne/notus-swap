@@ -7,23 +7,18 @@
   import {
     byModelId,
     cacheRate,
-    fetchDashboard,
     fetchLayout,
-    fetchPeerDashboard,
     hostsOf,
     median,
-    mergeDashboards,
     modelStats,
     RANGES,
     savedRange,
     ttftOf,
     type DashboardData,
-    type PeerData,
     type Range,
   } from '../lib/dashboard/data'
-  import { appTitle } from '../lib/appTitle.svelte'
+  import { watchDashboard } from '../lib/dashboard/load'
   import { qualify } from '../lib/peerModels'
-  import { pollVisible } from '../lib/poll'
   import { peerStatus, reachable, serverName, servers } from '../lib/servers.svelte'
   import Gauge from '../lib/dashboard/Gauge.svelte'
   import Lists from '../lib/dashboard/Lists.svelte'
@@ -359,38 +354,24 @@
     void range
     untrack(() => zoom.reset())
   })
-  // This server's data, then every other server that answers over the same
-  // span, merged into one (mergeDashboards). A server that fails is left out.
-  // Only the newest refresh's answer is used, so a slower, older one can't
-  // replace it.
-  let refreshSeq = 0
-  async function refresh() {
-    const seq = ++refreshSeq
-    try {
-      const home = await fetchDashboard(range)
-      const peers = servers.many ? servers.list.filter((s) => !s.self && reachable(s)) : []
-      const others = await Promise.all(
-        peers.map((s) =>
-          fetchPeerDashboard(s.id, home.from, home.to).then(
-            (data): PeerData => ({ server: s.id, name: serverName(s), data }),
-            () => null,
-          ),
-        ),
-      )
-      if (seq !== refreshSeq) return
-      raw = mergeDashboards(home, appTitle.text, others.filter((o) => o !== null))
-      error = ''
-    } catch (e) {
-      if (seq === refreshSeq) error = String(e)
-    }
-  }
+  // This server's data, with every other server's added as it arrives (load.ts).
   $effect(() => {
     const r = range
     try {
       localStorage.setItem('dashboard_range', r)
     } catch {}
     const every = r === '15m' || r === '1h' ? 5_000 : r === '6h' || r === 'all' ? 15_000 : 60_000
-    return pollVisible(refresh, every)
+    const shown = untrack(() => raw !== null)
+    return watchDashboard(
+      r,
+      every,
+      shown,
+      (d) => {
+        raw = d
+        error = ''
+      },
+      (e) => (error = String(e)),
+    )
   })
 
   // ---- Layout: load, grid, save ----

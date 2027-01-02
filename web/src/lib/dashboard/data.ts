@@ -136,8 +136,8 @@ export interface SavedLayout<Item, Opts> {
   opts?: Opts
 }
 
-async function getDashboard(range: Range): Promise<DashboardData> {
-  const res = await fetch(`/notus/api/dashboard?range=${range}`)
+async function getDashboard(range: Range, signal?: AbortSignal): Promise<DashboardData> {
+  const res = await fetch(`/notus/api/dashboard?range=${range}`, { signal })
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
   return res.json()
 }
@@ -178,9 +178,9 @@ function takeEarly<K extends 'data' | 'layout'>(key: K) {
   return p
 }
 
-export function fetchDashboard(range: Range): Promise<DashboardData> {
+export function fetchDashboard(range: Range, signal?: AbortSignal): Promise<DashboardData> {
   const fresh = early?.range === range ? takeEarly('data') : undefined
-  return fresh ?? getDashboard(range)
+  return fresh ?? getDashboard(range, signal)
 }
 
 export function fetchLayout<Item, Opts>(): Promise<SavedLayout<Item, Opts> | null> {
@@ -188,8 +188,8 @@ export function fetchLayout<Item, Opts>(): Promise<SavedLayout<Item, Opts> | nul
 }
 
 /** Another server's data over the same span as this server's, so the buckets line up. */
-export async function fetchPeerDashboard(server: string, from: number, to: number): Promise<DashboardData> {
-  const res = await fetch(api(server, `/notus/api/dashboard?from=${from}&to=${to}`))
+export async function fetchPeerDashboard(server: string, from: number, to: number, signal?: AbortSignal): Promise<DashboardData> {
+  const res = await fetch(api(server, `/notus/api/dashboard?from=${from}&to=${to}`), { signal })
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
   return res.json()
 }
@@ -206,12 +206,18 @@ export interface PeerData {
  * Another server's models are named "@<id>:<model>" (peerModels.ts). Each
  * card's source gets its server's ID, and its name gets its server's name.
  * The totals (all GPUs, CPU, system) and the energy are added up, bucket by
- * bucket: every server was asked for the same span, so the buckets match.
+ * bucket: every server uses the same bucket size, so the buckets match.
  * Each server's own CPU row is kept too (cpuSource), for the CPU widget.
+ *
+ * A slow server's data can be from an earlier refresh. The part from before
+ * this server's span is dropped. A total ends where the oldest data in it
+ * ends, because without that server it would drop.
  */
 export function mergeDashboards(home: DashboardData, homeName: string, others: PeerData[]): DashboardData {
   if (!others.length) return home
+  others = others.map((o) => (o.data.from < home.from ? { ...o, data: since(o.data, home.from) } : o))
   const totals = new Set<Point['kind']>(['gpus', 'cpu', 'system'])
+  const ends = new Map<string, number>() // where each total ends, in unix ms
   const summed = new Map<string, Point>()
   const series: Point[] = []
   const plus = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : a + b)
@@ -234,8 +240,11 @@ export function mergeDashboards(home: DashboardData, homeName: string, others: P
     }
   }
   addAll(home.series, '')
-  for (const o of others) addAll(o.data.series, `${o.server}/`)
-  series.push(...summed.values())
+  for (const o of others) {
+    addAll(o.data.series, `${o.server}/`)
+    for (const p of o.data.series) if (totals.has(p.kind)) ends.set(p.source, Math.min(ends.get(p.source) ?? Infinity, o.data.to))
+  }
+  for (const p of summed.values()) if (p.t * 1000 <= (ends.get(p.source) ?? Infinity)) series.push(p)
 
   const energy = { ...home.energy }
   for (const o of others) for (const k of Object.keys(energy) as (keyof typeof energy)[]) energy[k] = plus(energy[k], o.data.energy[k])
@@ -256,6 +265,16 @@ export function mergeDashboards(home: DashboardData, homeName: string, others: P
       { prefix: '', name: homeName, cores: home.cpu_cores, problem: home.perf_problem },
       ...others.map((o) => ({ prefix: `${o.server}/`, name: o.name, cores: o.data.cpu_cores, problem: o.data.perf_problem })),
     ],
+  }
+}
+
+/** The data from `from` (unix ms) on. */
+function since(d: DashboardData, from: number): DashboardData {
+  return {
+    ...d,
+    series: d.series.filter((p) => (p.t + d.bucket_s) * 1000 > from),
+    requests: d.requests.filter((r) => r.started_at >= from),
+    model_events: d.model_events.filter((e) => e.at >= from),
   }
 }
 
